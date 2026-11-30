@@ -112,7 +112,7 @@ O painel web é cliente do ecossistema/workspace; sua inclusão neste repo é de
 
 ## 6. Migração e entrega incremental
 
-1. **Desenho/contratos (este PR):** arquitetura, papéis e critérios; aprovação da expansão do produto/runtime antes do código.
+1. **Desenho/contratos:** arquitetura, papéis e critérios; expansão do produto/runtime autorizada em 30/11/2026, com implementação no [plano do MVP](MVP.md).
 2. **Motor Go isolado:** seleção, dependências, espera, persistência, versão e idempotência em dados sintéticos. Sem agentes reais.
 3. **Bots e tentativas:** catálogo de papéis, perfis versionados e adapter Herdr com admissão/claim/recuperação. Sem auto-merge.
 4. **Casos/tickets e uma entrega:** ingestão read-only revisada, vínculos confirmados, prova de marcos e gates. Dados reais permanecem locais e fora deste repo público.
