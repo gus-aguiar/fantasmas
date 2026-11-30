@@ -1,6 +1,6 @@
 # Ecossistema dos fantasmas
 
-**Estado:** proposta para revisão; não implementada. Direção solicitada pelo mantenedor em 30/11/2026: aproveitar a organização do tt e o conjunto de práticas dos bots em Go, preservando gengar, haunter e fantasminha. A ampliação detalhada do escopo continua em revisão. Este PR abre uma frente independente da prévia local experimental de interface (não publicada na base deste PR) e não autoriza instalação, migração ou ativação de rotinas.
+**Estado:** implementação do MVP autorizada pelo mantenedor em 30/11/2026, em andamento nesta frente independente da prévia experimental. Go e o conjunto de práticas dos bots foram escolhidos, preservando gengar, haunter e fantasminha. O [plano executivo](MVP.md) delimita as fatias, testes e capacidades locais; autorização de implementação não autoriza instalação, migração, merge ou ativação de rotinas.
 
 ## Intenção
 
@@ -122,4 +122,4 @@ O painel web é cliente do ecossistema/workspace; sua inclusão neste repo é de
 
 ## Gate para implementação
 
-Direção funcional e abertura desta frente foram pedidas. Ainda precisam ficar aprovados o limite runtime/TUI/painel, o contrato técnico e o plano da primeira fatia. Este PR de desenho não liga rotinas, instala bots, muda revisão oficial de produto, cria tickets, faz merge ou migra dados. A prévia local experimental de interface não é a implementação deste desenho.
+A implementação até o MVP foi autorizada em 30/11/2026. O [plano executivo](MVP.md) fixa o limite runtime/TUI/painel e os contratos verificáveis da entrega local. Esta frente não liga rotinas, instala bots, muda revisão oficial de produto, cria tickets remotos, faz merge ou migra dados. A prévia local experimental de interface não é a implementação deste desenho.
