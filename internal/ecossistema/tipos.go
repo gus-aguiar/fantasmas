@@ -83,6 +83,26 @@ const (
 	CmdEfeitoPreparar    = "efeito.preparar"
 	CmdEfeitoConfirmar   = "efeito.confirmar"
 	CmdEfeitoReconciliar = "efeito.reconciliar"
+	// Casos, entregas e gates.
+	CmdTicketImportar     = "ticket.importar"
+	CmdCasoAgrupar        = "caso.agrupar"
+	CmdCasoEncerrar       = "caso.encerrar"
+	CmdEntregaSalvar      = "entrega.salvar"
+	CmdEvidenciaRegistrar = "evidencia.registrar"
+	CmdCriterioAtestar    = "criterio.atestar"
+	CmdEntregaMarco       = "entrega.marco"
+	CmdRevisaoRegistrar   = "revisao.registrar"
+	CmdGateDecidir        = "gate.decidir"
+	CmdAcaoAtestar        = "acao.atestar"
+	CmdCondicaoComprovar  = "condicao.comprovar"
+	// Qualidade dos bots e supervisão.
+	CmdPerfilPropor        = "perfil.propor"
+	CmdPerfilAprovar       = "perfil.aprovar"
+	CmdAvaliacaoRegistrar  = "avaliacao.registrar"
+	CmdLicaoRegistrar      = "licao.registrar"
+	CmdRotinaSalvar        = "rotina.salvar"
+	CmdSupervisaoVerificar = "supervisao.verificar"
+	CmdResumoPublicar      = "resumo.publicar"
 )
 
 // cmdPerfilConferir é o tipo interno da gravação atestada de perfil. Aparece
@@ -130,6 +150,24 @@ type Estado struct {
 	// Campos da fatia de execução, presentes desde o schema 2.
 	Efeitos  map[string]Efeito         `json:"efeitos"`
 	Entregas map[string]AutoriaEntrega `json:"entregas"`
+	// Campos da fatia de casos e gates, presentes desde o schema 3. Objetivos são
+	// as entregas de negócio; Entregas (acima) é o registro técnico por ação.
+	Fontes      map[string]Fonte      `json:"fontes"`
+	Tickets     map[string]Ticket     `json:"tickets"`
+	Casos       map[string]Caso       `json:"casos"`
+	Objetivos   map[string]Entrega    `json:"objetivos"`
+	Observacoes map[string]Observacao `json:"observacoes"`
+	// Atestes guarda, por ação, a evidência que concluiu uma ação externa ou
+	// humana sem tentativa de bot.
+	Atestes map[string]Evidencia `json:"atestes"`
+	// Qualidade dos bots e supervisão.
+	Propostas  map[string]PropostaPerfil `json:"propostas"`
+	Avaliacoes map[string]Avaliacao      `json:"avaliacoes"`
+	Licoes     map[string]Licao          `json:"licoes"`
+	Rotinas    map[string]Rotina         `json:"rotinas"`
+	Alertas    map[string]Alerta         `json:"alertas"`
+	// Resumo é a última síntese publicada, ancorada numa revisão.
+	Resumo *Resumo `json:"resumo,omitempty"`
 	// Fence é o contador global: cada claim recebe o próximo.
 	Fence int64 `json:"fence"`
 	// Relogio é o maior instante já informado por um comando com relógio; um
@@ -260,6 +298,8 @@ type Bot struct {
 
 // Prova é a evidência de que uma condição vale: onde está e quem atestou.
 type Prova struct {
+	// Rank é o da evidência quando a prova entrou por condicao.comprovar.
+	Rank       int       `json:"rank,omitempty"`
 	Referencia string    `json:"referencia"`
 	Autor      string    `json:"autor"`
 	Em         time.Time `json:"em"`
@@ -282,6 +322,12 @@ type Acao struct {
 	Ator        string `json:"ator"`
 	Comunicador string `json:"comunicador,omitempty"`
 	Bot         string `json:"bot,omitempty"`
+	// Caso e Objetivo ligam a ação ao caso e à entrega de negócio. São campos
+	// distintos de Pai, que é só a hierarquia entre ações.
+	Caso     string `json:"caso,omitempty"`
+	Objetivo string `json:"objetivo,omitempty"`
+	// Gate marca a ação humana que só gate.decidir conclui.
+	Gate bool `json:"gate,omitempty"`
 	// Revisa marca a ação como revisão de uma entrega; o claim exige autoria
 	// independente da entrega e o mesmo HEAD.
 	Revisa       *AlvoRevisao `json:"revisa,omitempty"`
@@ -357,6 +403,10 @@ func estadoVazio() Estado {
 		Tentativas: map[string]Tentativa{},
 		Efeitos:    map[string]Efeito{},
 		Entregas:   map[string]AutoriaEntrega{},
+		Fontes:     map[string]Fonte{}, Tickets: map[string]Ticket{}, Casos: map[string]Caso{},
+		Objetivos: map[string]Entrega{}, Observacoes: map[string]Observacao{}, Atestes: map[string]Evidencia{},
+		Propostas: map[string]PropostaPerfil{}, Avaliacoes: map[string]Avaliacao{}, Licoes: map[string]Licao{},
+		Rotinas: map[string]Rotina{}, Alertas: map[string]Alerta{},
 	}
 }
 

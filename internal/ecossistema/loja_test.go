@@ -311,10 +311,14 @@ func TestComandoIdempotenteCAS(t *testing.T) {
 		exigirErro(t, err, ErrInvalido)
 
 		// A versão do perfil declarado não regride.
+		// O perfil só muda por proposta aprovada; salvar direto é recusado.
 		editado := botTeste("m1bot", "m1")
 		editado.Revisao = 1
 		editado.PerfilDeclarado = Perfil{Versao: 2, Modelo: "modelo-sintetico", Ferramentas: []string{"ler"}}
-		salvarBot(t, l, editado)
+		e = estadoDe(t, l)
+		_, err = l.Executar(ctxTeste, comando("edita-direto", "gengar", e.Revisao, CmdBotSalvar, editado))
+		exigirErro(t, err, ErrInvalido)
+		mudarPerfil(t, l, "m1bot", ConfigDe(editado))
 		regredido := botTeste("m1bot", "m1")
 		regredido.Revisao = 2
 		e = estadoDe(t, l)
@@ -558,13 +562,15 @@ func TestPersistenciaReabertura(t *testing.T) {
 		prazo := agoraTeste.Add(48 * 3600e9)
 		acao := Acao{ID: "a", Missao: "m1", Resumo: "entregar fatia", Ator: AtorNosso, Bot: "dev",
 			Comunicador: "cx", Prioridade: 3, Rank: 10, Prazo: &prazo,
-			Condicao: &Condicao{Descricao: "plano aprovado",
-				Prova: &Prova{Referencia: "decisao-1", Autor: "pessoa", Em: agoraTeste}}}
+			Condicao: &Condicao{Descricao: "plano aprovado"}}
 		fixo := comando("cmd-reabrir", "gengar", 1, CmdAcaoSalvar, acao)
 		r1, err := l.Executar(ctxTeste, fixo)
 		if err != nil {
 			t.Fatalf("Executar: %v", err)
 		}
+		// A prova da condição não entra por salvar: vem pelo comando próprio.
+		exigir(t, l, CmdCondicaoComprovar, DadosCondicaoComprovar{Acao: "a", Revisao: 1, Rank: RankAteste,
+			Referencia: "decisao-1", Autor: "pessoa", Em: agoraTeste, Agora: agoraTeste})
 		salvarAcao(t, l, Acao{ID: "b", Missao: "m1", Resumo: "depois", Ator: AtorNosso, Bot: "dev",
 			Pai: "a", Dependencias: []string{"a"}})
 		quer := estadoDe(t, l)
@@ -581,7 +587,7 @@ func TestPersistenciaReabertura(t *testing.T) {
 		if !reflect.DeepEqual(tem, quer) {
 			t.Fatalf("estado reaberto = %+v\nquer %+v", tem, quer)
 		}
-		if tem.Revisao != 3 || tem.Acoes["a"].Prazo == nil || !tem.Acoes["a"].Prazo.Equal(prazo) ||
+		if tem.Revisao != 4 || tem.Acoes["a"].Prazo == nil || !tem.Acoes["a"].Prazo.Equal(prazo) ||
 			tem.Acoes["a"].Condicao.Prova.Referencia != "decisao-1" || tem.Acoes["b"].Pai != "a" {
 			t.Errorf("campos perdidos na reabertura: %+v", tem)
 		}
@@ -589,8 +595,8 @@ func TestPersistenciaReabertura(t *testing.T) {
 		if err != nil || r2.Revisao != r1.Revisao || string(r2.Resultado) != string(r1.Resultado) {
 			t.Errorf("replay após reabrir = %+v (%v), quer %+v", r2, err, r1)
 		}
-		if n := contar(t, caminho, "eventos"); n != 3 {
-			t.Errorf("eventos = %d, quer 3", n)
+		if n := contar(t, caminho, "eventos"); n != 4 {
+			t.Errorf("eventos = %d, quer 4", n)
 		}
 		id, _ := escolhida(t, tem, "dev", "m1")
 		if id != "a" {

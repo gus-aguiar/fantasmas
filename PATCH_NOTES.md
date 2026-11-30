@@ -3,6 +3,18 @@
 O que mudou no `gengar` (TUI fantasmas) e no fluxo de missões e sidequests do workspace. A versão mais nova fica no topo.
 Cada entrada diz o que muda para quem usa; os detalhes técnicos ficam no histórico do git.
 
+## 2026-11-30 · Ecossistema: casos, gates e qualidade dos bots (núcleo)
+
+**Novo**
+- **Casos, entregas e gates no núcleo do ecossistema**, ainda sem tela: tickets entram só revisados (por pessoa ou conector) e viram casos; uma entrega tem critérios que só são atendidos com prova do mesmo HEAD, ambiente ou empresa, nunca por relato do agente; a aprovação é de uma pessoa, sobre o HEAD revisado por autoria diferente. Merge é só um marco: não conclui entrega nem encerra caso.
+- **Leitura única** para as próximas telas: atenção humana, andamento, espera, fila, triagem e resultados já classificados, com fonte antiga ou ausente e resumo desatualizado à vista. Trabalho sem bot aparece na triagem em vez de sumir.
+- **Supervisão e rotinas**: alertas sem repetição (novo aviso só após 30 min, escala no terceiro). Rotinas ficam declaradas e desligadas; nada é agendado.
+
+**Muda**
+- **Perfil de bot só muda com aprovação de uma pessoa**: depois de criado, mudar perfil, identidade, escopo ou capacidade exige proposta com causa, rollback e cenários, avaliação sintética executada pelo motor e aprovação humana. Salvar o bot direto só o desabilita. Trocar a identidade com trabalho em curso é recusado.
+- **Condição e dependência de uma ação não saem mais por edição**; a prova da condição tem comando próprio e não aceita relato.
+- **O arquivo do ecossistema passa ao schema 3**; arquivo do schema anterior é recusado, sem migração automática. Detalhes em `docs/ecossistema/DOMINIO.md`.
+
 ## 2026-11-30 · Ecossistema: tentativas e efeitos (núcleo)
 
 **Novo**

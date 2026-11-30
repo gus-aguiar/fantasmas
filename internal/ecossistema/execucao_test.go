@@ -261,10 +261,10 @@ func TestAdmissao(t *testing.T) {
 		}
 
 		// Redeclarar numa versão nova invalida a prova antiga até nova conferência.
+		// A redeclaração passa por proposta aprovada por uma pessoa.
 		v2 := cru
-		v2.Revisao = b.Revisao
 		v2.PerfilDeclarado = Perfil{Versao: 2, Modelo: "modelo-sintetico", Instrucoes: "faça y"}
-		salvarBot(t, l, v2)
+		mudarPerfil(t, l, "dev", ConfigDe(v2))
 		recusar(t, l, "prova de versão antiga", CmdTentativaClaim, claimDe("t1", "a", cru, agoraTeste), ErrAdmissao)
 		if err := aplicar("p-v2"); err != nil {
 			t.Fatalf("aplicar v2: %v", err)

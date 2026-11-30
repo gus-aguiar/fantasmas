@@ -17,9 +17,10 @@ import (
 
 // versaoSchema é o schema que este binário sabe ler e escrever, guardado no
 // user_version do arquivo. A versão 2 acrescenta ao snapshot os efeitos, as
-// entregas, o fence e o relógio. Não há migração automática: arquivo de outra
+// entregas, o fence e o relógio; a 3, os tickets, casos, entregas de negócio,
+// propostas de perfil, rotinas e alertas. Não há migração automática: arquivo de outra
 // versão é recusado com ErrSchema, sem ser alterado, tanto ao ler quanto ao abrir.
-const versaoSchema = 2
+const versaoSchema = 3
 
 // Espera pela trava de escrita: o SQLite aguarda esperaTravaMs por tentativa e
 // a loja tenta tentativasTrava vezes antes de devolver ErrOcupado.
@@ -319,8 +320,8 @@ func carregar(ctx context.Context, q consulta) (Estado, error) {
 	if e.Revisao != revisao {
 		return Estado{}, invalido("snapshot diz revisão %d e a coluna diz %d", e.Revisao, revisao)
 	}
-	if e.Bots == nil || e.Acoes == nil || e.Tentativas == nil || e.Efeitos == nil || e.Entregas == nil {
-		return Estado{}, invalido("snapshot sem os mapas de bots, ações, tentativas, efeitos ou entregas")
+	if e.Bots == nil || e.Acoes == nil || e.Tentativas == nil || e.Efeitos == nil || e.Entregas == nil || !e.mapasDeDominio() {
+		return Estado{}, invalido("snapshot sem os mapas de bots, ações, tentativas, efeitos, entregas ou do domínio de casos")
 	}
 	if err := validarEstado(e); err != nil {
 		return Estado{}, fmt.Errorf("snapshot gravado não passa na validação: %w", err)

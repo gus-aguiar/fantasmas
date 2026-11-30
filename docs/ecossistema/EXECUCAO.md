@@ -25,7 +25,7 @@ Todos levam o relógio explícito (`agora`) nos dados; relógio anterior ao maio
 
 ## Regras
 
-- **Perfil.** O conteúdo do perfil declarado só muda subindo a versão. O bot só é admitido com prova **conferida por `AplicarPerfil`** (consulta ao adapter), da mesma versão e do mesmo hash do declarado de agora, sem divergência e dentro da validade: 5 minutos a partir da observação. O selo de conferido não é campo de nenhum comando. Uma observação divergente fica guardada com a diferença escrita.
+- **Perfil.** Depois de criado o bot, perfil, identidade, escopo e permissão só mudam por proposta aprovada por uma pessoa (`perfil.propor` e `perfil.aprovar`, em [DOMINIO.md](DOMINIO.md)); `bot.salvar` só cria ou desabilita. O bot só é admitido com prova **conferida por `AplicarPerfil`** (consulta ao adapter), da mesma versão e do mesmo hash do declarado de agora, sem divergência e dentro da validade: 5 minutos a partir da observação. O selo de conferido não é campo de nenhum comando. Uma observação divergente fica guardada com a diferença escrita.
 - **Revisão independente.** Uma ação com `revisa` (entrega e HEAD) só é reivindicada por autoria real diferente da de quem entregou, comparando a identidade e não o nome do bot nem a sessão, e só quando o HEAD alvo é o da entrega registrada.
 - **Lease e fence.** Lease vencido invalida o fence: renovar, concluir e confirmar efeito passam a dar `ErrFence`. Ao expirar, a ação só volta à fila se nenhum efeito a segura. Com efeito pendente, ou com início confirmado sem encerramento conferido, tentativa e ação ficam em `reconciliacao`, fora da fila e sem novo claim. Tentativa em reconciliação continua contando na capacidade.
 - **Evidência de conclusão.** Exige rank (1 sistema, 2 artefato, 3 ateste), escopo igual à ação, HEAD, referência, autor, data não futura e validade. Relato do agente (rank 4) nunca conclui.
@@ -57,9 +57,9 @@ Limites do Herdr, por desenho:
 
 ## Schema
 
-O arquivo está na versão 2 (snapshot com efeitos, entregas, fence e relógio). Não há migração automática: arquivo de outra versão é recusado com `ErrSchema`, sem ser alterado, ao ler e ao abrir.
+O arquivo está na versão 3 (a 2 trouxe efeitos, entregas técnicas, fence e relógio; a 3, tickets, casos, entregas de negócio, propostas de perfil, rotinas e alertas). Não há migração automática: arquivo de outra versão é recusado com `ErrSchema`, sem ser alterado, ao ler e ao abrir.
 
-## Fica para a fatia de gates
+## Limites que continuam
 
-- Aprovação humana de mudança de perfil, identidade e permissões do bot: hoje `bot.salvar` aceita a edição desde que a versão suba.
-- Conferência do conteúdo da evidência e da prova de encerramento: rank e prova são declarados por quem comanda.
+- Conferência do conteúdo da evidência e da prova de encerramento: rank e prova são declarados por quem comanda. Os gates e os critérios (ver [DOMINIO.md](DOMINIO.md)) recusam relato e escopo errado, mas não abrem a referência para conferir.
+- A capacidade global continua sendo um campo explícito de cada `tentativa.claim`; não há política global persistida.

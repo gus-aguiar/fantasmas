@@ -26,6 +26,26 @@ var manipuladores = map[string]manipulador{
 	CmdEfeitoPreparar:    efeitoPreparar,
 	CmdEfeitoConfirmar:   efeitoConfirmar,
 	CmdEfeitoReconciliar: efeitoReconciliar,
+
+	CmdTicketImportar:     ticketImportar,
+	CmdCasoAgrupar:        casoAgrupar,
+	CmdCasoEncerrar:       casoEncerrar,
+	CmdEntregaSalvar:      entregaSalvar,
+	CmdEvidenciaRegistrar: evidenciaRegistrar,
+	CmdCriterioAtestar:    criterioAtestar,
+	CmdEntregaMarco:       entregaMarco,
+	CmdRevisaoRegistrar:   revisaoRegistrar,
+	CmdGateDecidir:        gateDecidir,
+	CmdAcaoAtestar:        acaoAtestar,
+	CmdCondicaoComprovar:  condicaoComprovar,
+
+	CmdPerfilPropor:        perfilPropor,
+	CmdPerfilAprovar:       perfilAprovar,
+	CmdAvaliacaoRegistrar:  avaliacaoRegistrar,
+	CmdLicaoRegistrar:      licaoRegistrar,
+	CmdRotinaSalvar:        rotinaSalvar,
+	CmdSupervisaoVerificar: supervisaoVerificar,
+	CmdResumoPublicar:      resumoPublicar,
 }
 
 // conferirComando valida a forma do comando antes de tocar no banco e devolve
@@ -69,8 +89,9 @@ func aplicar(e *Estado, c Comando) (json.RawMessage, error) {
 	return bruto, nil
 }
 
-// botSalvar cria ou edita um bot. O campo revisao dos dados é a revisão própria
-// esperada (0 ao criar). O perfil aplicado não muda por aqui.
+// botSalvar cria um bot ou o desabilita. O campo revisao dos dados é a revisão
+// própria esperada (0 ao criar). O perfil aplicado não muda por aqui, e a
+// configuração de um bot já criado só muda por proposta aprovada.
 func botSalvar(e *Estado, c Comando) (any, error) {
 	var b Bot
 	if err := decodificar(c.Dados, &b); err != nil {
@@ -96,6 +117,18 @@ func botSalvar(e *Estado, c Comando) (any, error) {
 		HashPerfil(b.PerfilDeclarado) != HashPerfil(atual.PerfilDeclarado) {
 		return nil, invalido("bot %s: o conteúdo do perfil declarado mudou sem subir a versão %d",
 			b.ID, atual.PerfilDeclarado.Versao)
+	}
+	// Depois de criado, perfil, identidade, escopo e permissão só mudam por
+	// proposta aprovada por uma pessoa. Salvar só desliga o bot.
+	if existe {
+		pedido := ConfigDe(b)
+		if atual.Habilitado && !b.Habilitado {
+			pedido.Habilitado = true
+		}
+		if resumoDe(pedido) != resumoDe(ConfigDe(atual)) || b.PerfilDeclarado.Versao != atual.PerfilDeclarado.Versao {
+			return nil, invalido("bot %s: perfil, identidade, escopo e permissão só mudam por %s e %s; salvar só desabilita",
+				b.ID, CmdPerfilPropor, CmdPerfilAprovar)
+		}
 	}
 	b.PerfilAplicado = atual.PerfilAplicado
 	b.Revisao = atual.Revisao + 1
@@ -132,9 +165,42 @@ func acaoSalvar(e *Estado, c Comando) (any, error) {
 	case a.Estado != AcaoAberta && a.Estado != AcaoCancelada:
 		return nil, invalido("ação %s: salvar não leva de %q a %q", a.ID, atual.Estado, a.Estado)
 	}
+	if existe {
+		if err := conferirEdicaoDeAcao(atual, a); err != nil {
+			return nil, err
+		}
+	}
+	if !existe && a.Condicao != nil && a.Condicao.Prova != nil {
+		return nil, invalido("ação %s: a condição nasce sem prova; a prova vem por %s", a.ID, CmdCondicaoComprovar)
+	}
 	a.Revisao = atual.Revisao + 1
 	e.Acoes[a.ID] = a
 	return ResultadoSalvar{Tipo: "acao", ID: a.ID, Revisao: a.Revisao}, nil
+}
+
+// conferirEdicaoDeAcao impede que salvar desfaça uma trava: a condição não é
+// removida nem comprovada por aqui (a prova entra por condicao.comprovar), uma
+// dependência não é retirada, e o gate e o seu alvo não mudam.
+func conferirEdicaoDeAcao(atual, nova Acao) error {
+	if atual.Condicao != nil && !reflect.DeepEqual(atual.Condicao, nova.Condicao) {
+		return invalido("ação %s: a condição não é removida, trocada nem comprovada por salvar; use %s", atual.ID, CmdCondicaoComprovar)
+	}
+	if atual.Condicao == nil && nova.Condicao != nil && nova.Condicao.Prova != nil {
+		return invalido("ação %s: condição nova entra sem prova; a prova vem por %s", atual.ID, CmdCondicaoComprovar)
+	}
+	tem := map[string]bool{}
+	for _, d := range nova.Dependencias {
+		tem[d] = true
+	}
+	for _, d := range atual.Dependencias {
+		if !tem[d] {
+			return invalido("ação %s: a dependência %q não é retirada por salvar", atual.ID, d)
+		}
+	}
+	if atual.Gate && (!nova.Gate || nova.Objetivo != atual.Objetivo || nova.Ator != atual.Ator) {
+		return invalido("ação %s é um gate humano: o gate e a entrega alvo não mudam por salvar", atual.ID)
+	}
+	return nil
 }
 
 // validarEstado confere o snapshot inteiro: campos, referências, ciclos e
@@ -196,6 +262,9 @@ func validarEstado(e Estado) error {
 			return invalido("efeito %s com encerramento inválido", id)
 		}
 	}
+	if err := validarDominio(e); err != nil {
+		return err
+	}
 	for id, ent := range e.Entregas {
 		if _, ok := e.Acoes[id]; !ok || ent.Acao != id {
 			return invalido("entrega %q guardada sob a chave %q sem ação correspondente", ent.Acao, id)
@@ -238,6 +307,19 @@ func validarAcao(e Estado, id string, a Acao) error {
 			return invalido("ação %s revisa entrega desconhecida %q", id, r.Entrega)
 		}
 	}
+	if a.Caso != "" {
+		if _, ok := e.Casos[a.Caso]; !ok {
+			return invalido("ação %s aponta para caso desconhecido %q", id, a.Caso)
+		}
+	}
+	if a.Objetivo != "" {
+		if _, ok := e.Objetivos[a.Objetivo]; !ok {
+			return invalido("ação %s aponta para entrega desconhecida %q", id, a.Objetivo)
+		}
+	}
+	if a.Gate && (a.Ator != AtorHumano || a.Objetivo == "") {
+		return invalido("ação %s: gate é de ator humano e ligado a uma entrega", id)
+	}
 	if a.Bot != "" {
 		b, ok := e.Bots[a.Bot]
 		switch {
@@ -256,6 +338,8 @@ func validarAcao(e Estado, id string, a Acao) error {
 			return invalido("ação %s: condição sem descrição", id)
 		case p != nil && (p.Referencia == "" || p.Autor == "" || p.Em.IsZero()):
 			return invalido("ação %s: prova da condição exige referência, autor e data", id)
+		case p != nil && !rankDeProva(p.Rank):
+			return invalido("ação %s: prova da condição exige rank de sistema, artefato ou ateste", id)
 		}
 	}
 	if a.Pai != "" {
@@ -299,4 +383,24 @@ func decodificar(dados json.RawMessage, destino any) error {
 // invalido monta um erro que casa com ErrInvalido.
 func invalido(formato string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrInvalido, fmt.Sprintf(formato, args...))
+}
+
+// mapasDeDominio diz se o snapshot trouxe os mapas das fatias de casos e gates.
+func (e Estado) mapasDeDominio() bool {
+	return e.Fontes != nil && e.Tickets != nil && e.Casos != nil && e.Objetivos != nil && e.Observacoes != nil && e.Atestes != nil &&
+		e.Propostas != nil && e.Avaliacoes != nil && e.Licoes != nil && e.Rotinas != nil && e.Alertas != nil
+}
+
+// validarDominio confere casos, entregas de negócio e o que depende deles.
+func validarDominio(e Estado) error {
+	if err := validarCasos(e); err != nil {
+		return err
+	}
+	if err := validarEntregas(e); err != nil {
+		return err
+	}
+	if err := validarQualidade(e); err != nil {
+		return err
+	}
+	return validarSupervisao(e)
 }
