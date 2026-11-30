@@ -15,8 +15,16 @@ type manipulador func(e *Estado, c Comando) (any, error)
 
 // manipuladores é o roteador único de comandos. Comando novo entra aqui.
 var manipuladores = map[string]manipulador{
-	CmdBotSalvar:  botSalvar,
-	CmdAcaoSalvar: acaoSalvar,
+	CmdBotSalvar:         botSalvar,
+	CmdAcaoSalvar:        acaoSalvar,
+	CmdPerfilAplicar:     perfilAplicar,
+	CmdTentativaClaim:    tentativaClaim,
+	CmdTentativaRenovar:  tentativaRenovar,
+	CmdTentativaConcluir: tentativaConcluir,
+	CmdTentativaExpirar:  tentativaExpirar,
+	CmdEfeitoPreparar:    efeitoPreparar,
+	CmdEfeitoConfirmar:   efeitoConfirmar,
+	CmdEfeitoReconciliar: efeitoReconciliar,
 }
 
 // conferirComando valida a forma do comando antes de tocar no banco e devolve
@@ -78,6 +86,13 @@ func botSalvar(e *Estado, c Comando) (any, error) {
 	if existe && b.PerfilDeclarado.Versao < atual.PerfilDeclarado.Versao {
 		return nil, invalido("bot %s: versão do perfil declarado regrediu de %d para %d",
 			b.ID, atual.PerfilDeclarado.Versao, b.PerfilDeclarado.Versao)
+	}
+	// Conteúdo do perfil só muda subindo a versão: senão uma prova da versão
+	// antiga passaria a valer para instruções que ninguém conferiu.
+	if existe && b.PerfilDeclarado.Versao == atual.PerfilDeclarado.Versao &&
+		HashPerfil(b.PerfilDeclarado) != HashPerfil(atual.PerfilDeclarado) {
+		return nil, invalido("bot %s: o conteúdo do perfil declarado mudou sem subir a versão %d",
+			b.ID, atual.PerfilDeclarado.Versao)
 	}
 	b.PerfilAplicado = atual.PerfilAplicado
 	b.Revisao = atual.Revisao + 1
@@ -158,8 +173,30 @@ func validarEstado(e Estado) error {
 			return invalido("tentativa %s aponta para ação desconhecida %q", id, t.Acao)
 		case !temBot:
 			return invalido("tentativa %s aponta para bot desconhecido %q", id, t.Bot)
-		case t.Estado != TentativaAtiva && t.Estado != TentativaEncerrada && t.Estado != TentativaAbandonada:
+		case t.Estado != TentativaAtiva && t.Estado != TentativaEncerrada && t.Estado != TentativaAbandonada &&
+			t.Estado != TentativaReconciliar:
 			return invalido("tentativa %s com estado %q desconhecido", id, t.Estado)
+		}
+	}
+	for id, ef := range e.Efeitos {
+		_, temTentativa := e.Tentativas[ef.Tentativa]
+		switch {
+		case id == "" || ef.ID != id:
+			return invalido("efeito %q guardado sob a chave %q", ef.ID, id)
+		case !temTentativa:
+			return invalido("efeito %s aponta para tentativa desconhecida %q", id, ef.Tentativa)
+		case ef.Estado != EfeitoPreparado && ef.Estado != EfeitoConfirmado && ef.Estado != EfeitoIncerto && ef.Estado != EfeitoFalhou:
+			return invalido("efeito %s com estado %q desconhecido", id, ef.Estado)
+		case (ef.Estado == EfeitoConfirmado || ef.Estado == EfeitoFalhou) && !provaValida(ef.Prova):
+			return invalido("efeito %s está %s sem prova", id, ef.Estado)
+		}
+	}
+	for id, ent := range e.Entregas {
+		if _, ok := e.Acoes[id]; !ok || ent.Acao != id {
+			return invalido("entrega %q guardada sob a chave %q sem ação correspondente", ent.Acao, id)
+		}
+		if ent.Autor.Identidade == "" || ent.Head == "" {
+			return invalido("entrega %s sem autoria real ou HEAD", id)
 		}
 	}
 	return nil
@@ -181,9 +218,20 @@ func validarAcao(e Estado, id string, a Acao) error {
 		return invalido("ação %s com ator %q desconhecido", id, a.Ator)
 	}
 	switch a.Estado {
-	case AcaoAberta, AcaoReivindicada, AcaoConcluida, AcaoCancelada:
+	case AcaoAberta, AcaoReivindicada, AcaoReconciliar, AcaoConcluida, AcaoCancelada:
 	default:
 		return invalido("ação %s com estado %q desconhecido", id, a.Estado)
+	}
+	if r := a.Revisa; r != nil {
+		_, ok := e.Acoes[r.Entrega]
+		switch {
+		case r.Entrega == "" || r.Head == "":
+			return invalido("ação %s: revisão exige a entrega e o HEAD alvo", id)
+		case r.Entrega == id:
+			return invalido("ação %s não pode ser revisão de si mesma", id)
+		case !ok:
+			return invalido("ação %s revisa entrega desconhecida %q", id, r.Entrega)
+		}
 	}
 	if a.Bot != "" {
 		b, ok := e.Bots[a.Bot]
@@ -192,7 +240,7 @@ func validarAcao(e Estado, id string, a Acao) error {
 			return invalido("ação %s aponta para bot desconhecido %q", id, a.Bot)
 		case a.Ator != AtorNosso:
 			return invalido("ação %s: bot executor só existe quando o ator é %q, não %q", id, AtorNosso, a.Ator)
-		case b.Missao != "" && b.Missao != a.Missao && (a.Estado == AcaoAberta || a.Estado == AcaoReivindicada):
+		case b.Missao != "" && b.Missao != a.Missao && (a.Estado == AcaoAberta || a.Estado == AcaoReivindicada || a.Estado == AcaoReconciliar):
 			return invalido("ação %s da missão %q está fora do escopo do bot %s (missão %q)", id, a.Missao, a.Bot, b.Missao)
 		}
 	}

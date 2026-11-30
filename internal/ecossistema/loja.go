@@ -16,8 +16,10 @@ import (
 )
 
 // versaoSchema é o schema que este binário sabe ler e escrever, guardado no
-// user_version do arquivo.
-const versaoSchema = 1
+// user_version do arquivo. A versão 2 acrescenta ao snapshot os efeitos, as
+// entregas, o fence e o relógio. Não há migração automática: arquivo de outra
+// versão é recusado com ErrSchema, sem ser alterado, tanto ao ler quanto ao abrir.
+const versaoSchema = 2
 
 // Espera pela trava de escrita: o SQLite aguarda esperaTravaMs por tentativa e
 // a loja tenta tentativasTrava vezes antes de devolver ErrOcupado.
@@ -317,8 +319,8 @@ func carregar(ctx context.Context, q consulta) (Estado, error) {
 	if e.Revisao != revisao {
 		return Estado{}, invalido("snapshot diz revisão %d e a coluna diz %d", e.Revisao, revisao)
 	}
-	if e.Bots == nil || e.Acoes == nil || e.Tentativas == nil {
-		return Estado{}, invalido("snapshot sem os mapas de bots, ações ou tentativas")
+	if e.Bots == nil || e.Acoes == nil || e.Tentativas == nil || e.Efeitos == nil || e.Entregas == nil {
+		return Estado{}, invalido("snapshot sem os mapas de bots, ações, tentativas, efeitos ou entregas")
 	}
 	if err := validarEstado(e); err != nil {
 		return Estado{}, fmt.Errorf("snapshot gravado não passa na validação: %w", err)
@@ -343,7 +345,8 @@ func erroDeVersao(caminho string, versao int) error {
 	if versao == 0 {
 		return fmt.Errorf("%w: %s não tem schema do ecossistema (versão 0)", ErrSchema, caminho)
 	}
-	return fmt.Errorf("%w: arquivo na versão %d, este binário conhece a %d", ErrSchema, versao, versaoSchema)
+	return fmt.Errorf("%w: arquivo na versão %d, este binário conhece a %d e não migra sozinho; o arquivo não foi alterado",
+		ErrSchema, versao, versaoSchema)
 }
 
 // conferirArquivo exige arquivo regular sem acesso para grupo e outros.
