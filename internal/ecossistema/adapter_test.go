@@ -221,12 +221,12 @@ func TestAdapterHerdrDespacho(t *testing.T) {
 	if len(estadoDe(t, l).Efeitos) != 0 {
 		t.Fatal("bloqueio gravou efeito")
 	}
-	_, err = AplicarPerfil(ctxTeste, l, ad, PedidoPerfil{Comando: "p0", Autor: "gengar", Bot: "dev"})
+	_, err = AplicarPerfil(ctxTeste, l, ad, PedidoPerfil{Comando: "p0", Autor: "gengar", Bot: "dev", Agora: agoraTeste})
 	exigirErro(t, err, ErrSemProva)
 
 	// Com verificador: aplicar perfil grava o que o adapter observou.
 	ad.Verificador = &verificadorFalso{}
-	rec, err := AplicarPerfil(ctxTeste, l, ad, PedidoPerfil{Comando: "p1", Autor: "gengar", Bot: "dev"})
+	rec, err := AplicarPerfil(ctxTeste, l, ad, PedidoPerfil{Comando: "p1", Autor: "gengar", Bot: "dev", Agora: agoraTeste})
 	if err != nil || rec.Revisao == 0 {
 		t.Fatalf("AplicarPerfil = %+v, %v", rec, err)
 	}

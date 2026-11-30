@@ -6,7 +6,7 @@ Cada entrada diz o que muda para quem usa; os detalhes técnicos ficam no histó
 ## 2026-11-30 · Ecossistema: tentativas e efeitos (núcleo)
 
 **Novo**
-- **Núcleo de execução do ecossistema**, ainda sem tela: um bot só pega uma ação com perfil conferido no runtime, dentro da capacidade, e revisão só por autoria diferente de quem entregou, no mesmo HEAD. Trabalho com prazo vencido volta à fila; se havia um disparo externo sem confirmação, fica esperando conferência e nunca é disparado de novo sozinho. Nada roda automaticamente: o disparo exige habilitar e confirmar, e o adapter do Herdr nasce desligado. Detalhes em `docs/ecossistema/EXECUCAO.md`.
+- **Núcleo de execução do ecossistema**, ainda sem tela: um bot só pega uma ação com o perfil conferido no adapter nos últimos 5 minutos (ateste manual não vale), dentro da capacidade, e revisão só por autoria diferente de quem entregou, no mesmo HEAD. Trabalho com prazo vencido volta à fila; se houve um disparo externo, confirmado ou não, a ação fica presa até alguém conferir que a execução antiga acabou, e nunca é disparada de novo sozinha. Nada roda automaticamente: o disparo exige habilitar e confirmar, e o adapter do Herdr nasce desligado. Detalhes em `docs/ecossistema/EXECUCAO.md`.
 
 ## 2026-11-25 · Demonstração no painel interativo
 

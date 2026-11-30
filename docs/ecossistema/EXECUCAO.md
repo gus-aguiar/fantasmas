@@ -4,7 +4,7 @@ Fronteira do pacote `internal/ecossistema` para executar trabalho. Nada aqui rod
 
 ## Limite de confiança
 
-O MVP é uma CLI local de um único usuário. `autor`, autoria (`identidade` e `sessao`) e ateste de evidência são registros **auditáveis**, não identidade criptográfica: quem tem acesso ao arquivo pode informar qualquer autor. As regras abaixo impedem erro e atalho, não um usuário mal-intencionado.
+O MVP é uma CLI local de um único usuário. `autor`, autoria (`identidade` e `sessao`), ateste de evidência e prova de encerramento são registros **auditáveis**, não identidade criptográfica: quem tem acesso ao arquivo ou escreve código Go dentro do pacote pode informar qualquer coisa. As regras abaixo impedem erro e atalho, não um usuário mal-intencionado.
 
 ## Comandos
 
@@ -12,36 +12,48 @@ Todos levam o relógio explícito (`agora`) nos dados; relógio anterior ao maio
 
 | Comando | O que faz | Recusa |
 |---|---|---|
-| `perfil.aplicar` | grava a observação do perfil no runtime (versão, hash sha256, fonte, data), conforme ou divergente | observação sem hash, fonte ou data; versão observada regredindo |
-| `tentativa.claim` | reivindica uma ação aberta: fence novo, lease de 1 s a 30 min (padrão do domínio: 5 min) | `ErrAdmissao`: bot desabilitado, identidade que não é a do bot, ação de outro bot, fora do escopo, retida, perfil não conforme, capacidade do bot ou global, revisão sem independência |
+| `perfil.aplicar` | registra um **ateste manual** da observação do perfil (versão, hash sha256, fonte, data). Fica no histórico e **não admite claim nem despacho** | observação sem hash, fonte ou data, futura ou com mais de 5 min |
+| `tentativa.claim` | reivindica uma ação aberta: fence novo, lease de 1 s a 30 min (padrão do domínio: 5 min) | `ErrAdmissao`: bot desabilitado, identidade que não é a do bot, ação de outro bot, fora do escopo, retida, perfil não conferido ou vencido, capacidade do bot ou global, revisão sem independência |
 | `tentativa.renovar` | estende o lease de quem ainda o segura | `ErrFence` |
 | `tentativa.concluir` | encerra a tentativa, conclui a ação e registra a entrega (autoria real e HEAD) | `ErrFence`; evidência inválida; efeito pendente |
 | `tentativa.expirar` | registra o lease vencido | lease ainda válido |
 | `efeito.preparar` | grava a intenção antes do efeito externo | segundo efeito pendente; início já confirmado |
 | `efeito.confirmar` | grava o que quem chamou viu, dentro do lease | `ErrFence`; confirmado ou falhou sem prova |
-| `efeito.reconciliar` | resolve um efeito pendente com prova, mesmo depois do lease | sem prova; efeito já resolvido |
+| `efeito.reconciliar` | resolve um efeito fora do lease, com prova; registra o encerramento da execução externa | ver "Reconciliação" |
 
-Não existe comando de merge.
+`perfil.conferir` aparece no histórico de eventos, mas não é um comando público: só `AplicarPerfil` o grava, depois de consultar o adapter. Enviado de fora, é recusado. Não existe comando de merge.
 
 ## Regras
 
-- **Perfil.** O conteúdo do perfil declarado só muda subindo a versão. O bot só é admitido quando a prova guardada tem a mesma versão e o mesmo hash do declarado de agora e não registra divergência. Uma observação divergente fica guardada com a diferença escrita.
+- **Perfil.** O conteúdo do perfil declarado só muda subindo a versão. O bot só é admitido com prova **conferida por `AplicarPerfil`** (consulta ao adapter), da mesma versão e do mesmo hash do declarado de agora, sem divergência e dentro da validade: 5 minutos a partir da observação. O selo de conferido não é campo de nenhum comando. Uma observação divergente fica guardada com a diferença escrita.
 - **Revisão independente.** Uma ação com `revisa` (entrega e HEAD) só é reivindicada por autoria real diferente da de quem entregou, comparando a identidade e não o nome do bot nem a sessão, e só quando o HEAD alvo é o da entrega registrada.
-- **Lease e fence.** Lease vencido invalida o fence: renovar, concluir e confirmar efeito passam a dar `ErrFence`. Ao expirar, sem efeito pendente a ação volta à fila; com efeito pendente, tentativa e ação ficam em `reconciliacao`, fora da fila e sem novo claim.
+- **Lease e fence.** Lease vencido invalida o fence: renovar, concluir e confirmar efeito passam a dar `ErrFence`. Ao expirar, a ação só volta à fila se nenhum efeito a segura. Com efeito pendente, ou com início confirmado sem encerramento conferido, tentativa e ação ficam em `reconciliacao`, fora da fila e sem novo claim. Tentativa em reconciliação continua contando na capacidade.
 - **Evidência de conclusão.** Exige rank (1 sistema, 2 artefato, 3 ateste), escopo igual à ação, HEAD, referência, autor, data não futura e validade. Relato do agente (rank 4) nunca conclui.
-- **Efeito incerto não repete.** Com efeito pendente, `Despachar` só consulta o adapter pela chave; nunca inicia de novo. Só a reconciliação com prova libera a ação, e um novo início exige novo claim e novo despacho.
+- **Efeito incerto não repete.** Com efeito pendente, `Despachar` só consulta o adapter pela chave; nunca inicia de novo.
+
+## Reconciliação
+
+`efeito.reconciliar` (e `Reconciliar`, que consulta o adapter antes) segue três regras:
+
+- **Chamada em voo.** Efeito `preparado` com a tentativa ainda dentro do lease não é reconciliado por ninguém: a chamada de início pode não ter chegado ainda, e só quem chamou grava o resultado.
+- **`falhou` exige encerramento.** É preciso prova (`encerramento`: referência, fonte, data) de que a chave acabou de vez e não pode mais iniciar. "Não achei a execução" não é encerramento, e lease vencido também não.
+- **`confirmado` mantém a ação presa.** Há algo rodando lá fora que perdeu o fence. A ação só volta a aberta quando o encerramento dessa execução é registrado (pelo adapter, se ele provar, ou por ateste de quem conferiu). Só então cabem novo claim e novo despacho.
 
 ## Despacho e adapter
 
-`Despachar(ctx, loja, adapter, pedido)` exige `habilitar` e `confirmar` no pedido; sem os dois, o adapter nem é consultado. Antes de gravar a intenção, confere fence, capacidades e versão **observadas** agora e o perfil **observado** no runtime. Qualquer falta devolve `ErrBloqueado` sem efeito. `AplicarPerfil` consulta o adapter e grava o que ele observou; `Reconciliar` consulta pela chave e só grava resultado com prova.
+`Despachar(ctx, loja, adapter, pedido)` exige `habilitar` e `confirmar` no pedido; sem os dois, o adapter nem é consultado. Antes de gravar a intenção, confere fence, capacidades e versão **observadas** agora, a prova de perfil guardada (conferida e válida) e o perfil **observado** de novo no runtime, com fonte, data e idade de até 5 min. Qualquer falta devolve `ErrBloqueado` sem efeito.
+
+Depois da chamada ao adapter, o resultado é gravado sobre o estado relido, com hora nunca anterior ao relógio da loja (`Relogio` do pedido, injetável; vazio usa `agora`). Outro comando gravado durante a chamada não faz o resultado se perder. Se o lease venceu durante a chamada, o resultado com prova entra por reconciliação, sem estender o lease; sem prova, o efeito segue pendente.
+
+`AplicarPerfil` consulta o adapter e grava o que ele observou; é o único caminho que gera prova de perfil utilizável.
 
 `AdapterHerdr` nasce desligado. Ligado, cria a aba com `--no-focus`, rótulo `eco-<chave>` e `ECOSSISTEMA_CHAVE=<chave>`, e envia um harness da lista aceita (`claude`) com texto fixo entre aspas simples POSIX. Não aceita linha de shell livre.
 
 Limites do Herdr, por desenho:
 
-- Não expõe o perfil do runtime. Sem um `VerificadorPerfil` externo configurado, o despacho fica bloqueado.
+- Não expõe o perfil do runtime. Sem um `VerificadorPerfil` externo configurado, não há prova de perfil: nem claim nem despacho.
 - Criar a aba e enviar o comando são duas chamadas sem ID idempotente. "Confirmado" significa que o Herdr aceitou o envio ao pane, não que o agente rodou.
-- A consulta por rótulo nunca confirma nem descarta: aba vista não prova entrega e aba ausente não prova que nada rodou. Efeito incerto no Herdr só se resolve por `efeito.reconciliar` com a prova de quem conferiu.
+- A consulta por rótulo nunca confirma, descarta nem prova encerramento. No Herdr, efeito incerto e ação presa por início confirmado só se resolvem por `efeito.reconciliar` com a prova de quem conferiu.
 
 ## Schema
 
@@ -50,5 +62,4 @@ O arquivo está na versão 2 (snapshot com efeitos, entregas, fence e relógio).
 ## Fica para a fatia de gates
 
 - Aprovação humana de mudança de perfil, identidade e permissões do bot: hoje `bot.salvar` aceita a edição desde que a versão suba.
-- Conferência do conteúdo da evidência: o rank é declarado por quem comanda.
-- `perfil.aplicar` direto na `Loja` registra uma observação informada; a consulta real ao runtime é de `AplicarPerfil`, e `Despachar` confere de novo antes de qualquer efeito.
+- Conferência do conteúdo da evidência e da prova de encerramento: rank e prova são declarados por quem comanda.

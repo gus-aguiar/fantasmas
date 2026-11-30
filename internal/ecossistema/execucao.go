@@ -35,6 +35,9 @@ type PedidoDespacho struct {
 	Agora     time.Time `json:"agora"`
 	Habilitar bool      `json:"habilitar"`
 	Confirmar bool      `json:"confirmar"`
+	// Relogio dá a hora das gravações feitas depois da chamada ao adapter;
+	// vazio usa Agora. Em qualquer caso a gravação nunca fica atrás do relógio da loja.
+	Relogio func() time.Time `json:"-"`
 }
 
 // ResultadoDespacho diz o que ficou gravado do efeito e se o adapter foi
@@ -52,13 +55,18 @@ type PedidoReconciliacao struct {
 	Autor   string    `json:"autor"`
 	Efeito  string    `json:"efeito"`
 	Agora   time.Time `json:"agora"`
+	// Relogio dá a hora da gravação depois da consulta; vazio usa Agora.
+	Relogio func() time.Time `json:"-"`
 }
 
 // PedidoPerfil pede a conferência do perfil de um bot no runtime.
 type PedidoPerfil struct {
-	Comando string `json:"comando"`
-	Autor   string `json:"autor"`
-	Bot     string `json:"bot"`
+	Comando string    `json:"comando"`
+	Autor   string    `json:"autor"`
+	Bot     string    `json:"bot"`
+	Agora   time.Time `json:"agora"`
+	// Relogio dá a hora depois da consulta ao adapter; vazio usa Agora.
+	Relogio func() time.Time `json:"-"`
 }
 
 // HashPerfil resume o conteúdo inteiro de um perfil. A ordem das ferramentas
@@ -76,11 +84,47 @@ func HashPerfil(p Perfil) string {
 	return "sha256:" + hex.EncodeToString(soma[:])
 }
 
-// perfilConforme diz se a prova guardada é do perfil declarado de agora.
-func perfilConforme(b Bot) bool {
+// perfilConforme diz se a prova guardada admite trabalho agora: veio de
+// AplicarPerfil (consulta ao adapter), é do perfil declarado de agora, sem
+// divergência, e está dentro da validade. Ateste manual nunca é conforme.
+func perfilConforme(b Bot, agora time.Time) bool {
 	p := b.PerfilAplicado
-	return p != nil && p.Divergencia == "" && p.Versao == b.PerfilDeclarado.Versao &&
-		p.Hash == HashPerfil(b.PerfilDeclarado)
+	return p != nil && p.Conferida && p.Divergencia == "" && p.Versao == b.PerfilDeclarado.Versao &&
+		p.Hash == HashPerfil(b.PerfilDeclarado) && !agora.After(p.ValidaAte)
+}
+
+// validarObservacao confere a forma e a idade de uma observação de perfil.
+func validarObservacao(o ObservacaoPerfil, agora time.Time) error {
+	switch {
+	case o.Versao < 1:
+		return invalido("observação de perfil sem versão")
+	case !hashValido.MatchString(o.Hash):
+		return invalido("observação de perfil sem hash sha256 do conteúdo")
+	case o.Fonte == "":
+		return invalido("observação de perfil sem fonte")
+	case o.ConferidoEm.IsZero():
+		return invalido("observação de perfil sem data")
+	case o.ConferidoEm.After(agora):
+		return invalido("observação de perfil datada no futuro")
+	case agora.Sub(o.ConferidoEm) > ValidadePerfil:
+		return invalido("observação de perfil tem mais de %s", ValidadePerfil)
+	}
+	return nil
+}
+
+// seguraAcao diz se algum efeito da tentativa ainda impede devolver a ação à
+// fila: pendente, ou início confirmado cuja execução externa não teve o
+// encerramento conferido.
+func seguraAcao(e Estado, tentativa string) bool {
+	for _, ef := range e.Efeitos {
+		if ef.Tentativa != tentativa {
+			continue
+		}
+		if ef.pendente() || (ef.Estado == EfeitoConfirmado && ef.Encerramento == nil) {
+			return true
+		}
+	}
+	return false
 }
 
 // pendente diz se o efeito ainda segura a tentativa e a ação.
@@ -158,14 +202,24 @@ func provaValida(p *ProvaEfeito) bool {
 	return p != nil && p.Referencia != "" && p.Fonte != "" && !p.Em.IsZero()
 }
 
-// perfilAplicar grava o que foi observado do perfil no runtime. A observação
-// fica guardada mesmo quando difere do declarado, com a divergência escrita;
-// só a conforme admite claim. O comando registra uma observação informada por
-// quem comanda: quem consulta o runtime de fato é AplicarPerfil, e Despachar
-// confere de novo no adapter antes de qualquer efeito.
-func perfilAplicar(e *Estado, c Comando) (any, error) {
+// perfilAplicar é o comando público: registra um ateste manual da observação,
+// auditável, que NÃO admite claim nem despacho. O selo de conferido não existe
+// nos dados do comando.
+func perfilAplicar(e *Estado, c Comando) (any, error) { return gravarPerfil(e, c, false) }
+
+// perfilConferir é a gravação atestada, só alcançável por AplicarPerfil depois
+// de consultar o adapter (conferirComando recusa o tipo vindo de fora).
+func perfilConferir(e *Estado, c Comando) (any, error) { return gravarPerfil(e, c, c.conferido) }
+
+// gravarPerfil grava o que foi observado do perfil no runtime. A observação
+// fica guardada mesmo quando difere do declarado, com a divergência escrita.
+// Só a conferida, conforme e dentro da validade admite claim.
+func gravarPerfil(e *Estado, c Comando, conferida bool) (any, error) {
 	var d DadosPerfilAplicar
 	if err := decodificar(c.Dados, &d); err != nil {
+		return nil, err
+	}
+	if err := marcarRelogio(e, d.Agora); err != nil {
 		return nil, err
 	}
 	b, ok := e.Bots[d.Bot]
@@ -176,35 +230,34 @@ func perfilAplicar(e *Estado, c Comando) (any, error) {
 		return nil, fmt.Errorf("%w: bot %s está na revisão %d, esperada %d", ErrRevisao, b.ID, b.Revisao, d.Revisao)
 	}
 	o := d.Observado
-	switch {
-	case o.Versao < 1:
-		return nil, invalido("bot %s: observação de perfil sem versão", b.ID)
-	case !hashValido.MatchString(o.Hash):
-		return nil, invalido("bot %s: observação de perfil sem hash sha256 do conteúdo", b.ID)
-	case o.Fonte == "":
-		return nil, invalido("bot %s: observação de perfil sem fonte", b.ID)
-	case o.ConferidoEm.IsZero():
-		return nil, invalido("bot %s: observação de perfil sem data", b.ID)
+	if err := validarObservacao(o, d.Agora); err != nil {
+		return nil, fmt.Errorf("bot %s: %w", b.ID, err)
 	}
-	if ant := b.PerfilAplicado; ant != nil {
+	if ant := b.PerfilAplicado; ant != nil && ant.Conferida {
 		switch {
 		case o.Versao < ant.Versao:
 			return nil, invalido("bot %s: versão observada regrediu de %d para %d", b.ID, ant.Versao, o.Versao)
 		case o.ConferidoEm.Before(ant.ConferidoEm):
-			return nil, invalido("bot %s: observação mais antiga que a já registrada", b.ID)
+			return nil, invalido("bot %s: observação mais antiga que a já conferida", b.ID)
 		}
 	}
 	prova := &ProvaPerfil{Versao: o.Versao, Hash: o.Hash, Fonte: o.Fonte, ConferidoEm: o.ConferidoEm,
-		Resumo: "conforme ao declarado"}
+		Resumo: "conforme ao declarado", Conferida: conferida}
 	if esperado := HashPerfil(b.PerfilDeclarado); o.Versao != b.PerfilDeclarado.Versao || o.Hash != esperado {
 		prova.Resumo = "divergente do declarado"
 		prova.Divergencia = fmt.Sprintf("runtime tem versão %d (%s); declarado é versão %d (%s)",
 			o.Versao, o.Hash, b.PerfilDeclarado.Versao, esperado)
 	}
+	if conferida {
+		prova.ValidaAte = o.ConferidoEm.Add(ValidadePerfil)
+	} else {
+		prova.Resumo = "ateste manual, não admite claim: " + prova.Resumo
+	}
 	b.PerfilAplicado = prova
 	b.Revisao++
 	e.Bots[b.ID] = b
-	return ResultadoPerfil{Bot: b.ID, Conforme: prova.Divergencia == "", Divergencia: prova.Divergencia, Revisao: b.Revisao}, nil
+	return ResultadoPerfil{Bot: b.ID, Conforme: prova.Divergencia == "", Conferida: conferida, ValidaAte: prova.ValidaAte,
+		Divergencia: prova.Divergencia, Revisao: b.Revisao}, nil
 }
 
 // tentativaClaim reivindica uma ação aberta para um bot. Forma errada é
@@ -259,8 +312,8 @@ func tentativaClaim(e *Estado, c Comando) (any, error) {
 	if motivo := retencao(*e, a, d.Agora); motivo != "" {
 		return recusa("ação %s retida: %s", a.ID, motivo)
 	}
-	if !perfilConforme(b) {
-		return recusa("bot %s sem perfil aplicado conferido na versão e no conteúdo declarados", b.ID)
+	if !perfilConforme(b, d.Agora) {
+		return recusa("bot %s sem perfil conferido no adapter, na versão e no conteúdo declarados e dentro da validade", b.ID)
 	}
 	doBot, total := 0, 0
 	for _, t := range e.Tentativas {
@@ -378,8 +431,10 @@ func tentativaConcluir(e *Estado, c Comando) (any, error) {
 	return resultadoDe(t), nil
 }
 
-// tentativaExpirar registra o lease vencido. Sem efeito pendente a ação volta à
-// fila; com efeito pendente, tentativa e ação esperam a reconciliação.
+// tentativaExpirar registra o lease vencido. A ação só volta à fila quando
+// nenhum efeito a segura; com efeito pendente ou início confirmado sem
+// encerramento conferido, tentativa e ação esperam a reconciliação. Lease
+// vencido não prova que a execução externa parou.
 func tentativaExpirar(e *Estado, c Comando) (any, error) {
 	var d DadosExpirar
 	if err := decodificar(c.Dados, &d); err != nil {
@@ -397,7 +452,7 @@ func tentativaExpirar(e *Estado, c Comando) (any, error) {
 	case !d.Agora.After(t.LeaseAte):
 		return nil, invalido("lease da tentativa %s vale até %s", t.ID, t.LeaseAte.Format(time.RFC3339))
 	}
-	if _, pendente := efeitoPendenteDe(*e, t.ID); pendente {
+	if seguraAcao(*e, t.ID) {
 		t = encerrarSemEntrega(e, t, TentativaReconciliar, AcaoReconciliar)
 	} else {
 		t = encerrarSemEntrega(e, t, TentativaAbandonada, AcaoAberta)
@@ -491,9 +546,15 @@ func efeitoConfirmar(e *Estado, c Comando) (any, error) {
 	return resultadoEfeito(ef), nil
 }
 
-// efeitoReconciliar resolve um efeito pendente com prova. Se a tentativa
-// esperava a reconciliação, ela é abandonada e a ação volta a aberta: nada é
-// reiniciado aqui, só um novo claim e um novo despacho explícitos.
+// efeitoReconciliar resolve um efeito fora do lease da tentativa. Regras:
+//   - efeito preparado com a tentativa ainda dentro do lease pode estar com a
+//     chamada em voo: só quem chamou grava o resultado, ninguém reconcilia;
+//   - falhou exige encerramento: prova de que a chave acabou de vez e não pode
+//     mais iniciar. "Não achei" não basta, nem lease vencido;
+//   - confirmado mantém a ação presa: só o encerramento conferido da execução
+//     externa abandona a tentativa e devolve a ação a aberta.
+//
+// Nada é reiniciado aqui: novo início exige novo claim e novo despacho.
 func efeitoReconciliar(e *Estado, c Comando) (any, error) {
 	var d DadosEfeitoReconciliar
 	if err := decodificar(c.Dados, &d); err != nil {
@@ -503,20 +564,35 @@ func efeitoReconciliar(e *Estado, c Comando) (any, error) {
 		return nil, err
 	}
 	ef, ok := e.Efeitos[d.Efeito]
-	switch {
-	case !ok:
+	if !ok {
 		return nil, invalido("efeito %q desconhecido", d.Efeito)
-	case !ef.pendente():
+	}
+	t := e.Tentativas[ef.Tentativa]
+	switch {
+	case ef.Encerramento != nil:
+		return nil, invalido("efeito %s já tem o encerramento conferido", ef.ID)
+	case ef.Estado == EfeitoFalhou:
 		return nil, invalido("efeito %s já está %s", ef.ID, ef.Estado)
 	case d.Resultado != EfeitoConfirmado && d.Resultado != EfeitoFalhou:
 		return nil, invalido("reconciliação resolve como confirmado ou falhou, não %q", d.Resultado)
-	case !provaValida(d.Prova):
+	case d.Encerramento != nil && !provaValida(d.Encerramento):
+		return nil, invalido("encerramento do efeito %s exige referência, fonte e data", ef.ID)
+	case ef.Estado == EfeitoConfirmado && (d.Resultado != EfeitoConfirmado || d.Encerramento == nil):
+		return nil, invalido("efeito %s já está confirmado; só falta o encerramento conferido da execução", ef.ID)
+	case ef.Estado == EfeitoPreparado && t.Estado == TentativaAtiva && !d.Agora.After(t.LeaseAte):
+		return nil, invalido("efeito %s está preparado dentro do lease: a chamada pode estar em voo e só quem chamou grava o resultado", ef.ID)
+	case ef.pendente() && !provaValida(d.Prova):
 		return nil, invalido("reconciliação do efeito %s exige prova com referência, fonte e data", ef.ID)
+	case d.Resultado == EfeitoFalhou && d.Encerramento == nil:
+		return nil, invalido("efeito %s: falhou exige o encerramento definitivo da chave; não achar a execução não prova que ela não vai iniciar", ef.ID)
 	}
-	ef.Estado, ef.Prova, ef.Detalhe = d.Resultado, d.Prova, d.Detalhe
+	if ef.pendente() {
+		ef.Estado, ef.Prova = d.Resultado, d.Prova
+	}
+	ef.Encerramento, ef.Detalhe = d.Encerramento, d.Detalhe
 	ef.Revisao++
 	e.Efeitos[ef.ID] = ef
-	if t := e.Tentativas[ef.Tentativa]; t.Estado == TentativaReconciliar {
+	if t.Estado == TentativaReconciliar && !seguraAcao(*e, t.ID) {
 		encerrarSemEntrega(e, t, TentativaAbandonada, AcaoAberta)
 	}
 	return resultadoEfeito(ef), nil
@@ -530,21 +606,52 @@ func resultadoEfeito(ef Efeito) ResultadoEfeito {
 	return ResultadoEfeito{Efeito: ef.ID, Estado: ef.Estado, Tentativa: ef.Tentativa, Acao: ef.Acao}
 }
 
-// executarNaRevisao lê a revisão global e executa o comando nela, repetindo
-// quando outro comando passou na frente. O ID é fixo: o replay é idempotente.
-func executarNaRevisao(ctx context.Context, l *Loja, id, autor, tipo string, dados any) (Recibo, error) {
-	bruto, err := json.Marshal(dados)
-	if err != nil {
-		return Recibo{}, fmt.Errorf("ecossistema: dados de %s: %w", tipo, err)
+// gravacao é o comando que uma gravação pós-consulta decide emitir. Tipo vazio
+// quer dizer que não há o que gravar.
+type gravacao struct {
+	tipo      string
+	dados     any
+	conferido bool
+}
+
+// horaDe devolve a hora do relógio injetado, nunca anterior à do pedido.
+func horaDe(agora time.Time, relogio func() time.Time) time.Time {
+	if relogio != nil {
+		if r := relogio(); r.After(agora) {
+			return r
+		}
 	}
+	return agora
+}
+
+// gravarRelido grava o que foi visto DEPOIS de uma chamada ao adapter. Relê o
+// estado a cada volta e monta o comando sobre ele, com a hora nunca anterior
+// ao relógio da loja: outro comando pode ter avançado relógio e revisão durante
+// a chamada, e o resultado de um efeito já executado não pode se perder por
+// isso. Quem monta decide com o estado relido (lease vencido não é ignorado).
+func gravarRelido(ctx context.Context, l *Loja, id, autor string, base time.Time,
+	montar func(e Estado, agora time.Time) (gravacao, error)) error {
 	for volta := 0; ; volta++ {
 		e, err := l.Estado(ctx)
 		if err != nil {
-			return Recibo{}, err
+			return err
 		}
-		r, err := l.Executar(ctx, Comando{ID: fmt.Sprintf("%s#%d", id, volta), Autor: autor, Revisao: e.Revisao, Tipo: tipo, Dados: bruto})
+		agora := base
+		if e.Relogio.After(agora) {
+			agora = e.Relogio
+		}
+		g, err := montar(e, agora)
+		if err != nil || g.tipo == "" {
+			return err
+		}
+		bruto, err := json.Marshal(g.dados)
+		if err != nil {
+			return fmt.Errorf("ecossistema: dados de %s: %w", g.tipo, err)
+		}
+		_, err = l.Executar(ctx, Comando{ID: fmt.Sprintf("%s#%d", id, volta), Autor: autor, Revisao: e.Revisao,
+			Tipo: g.tipo, Dados: bruto, conferido: g.conferido})
 		if !errors.Is(err, ErrRevisao) || volta+1 >= voltasDeRevisao {
-			return r, err
+			return err
 		}
 	}
 }
@@ -555,10 +662,12 @@ func bloqueado(formato string, args ...any) error {
 }
 
 // AplicarPerfil consulta o adapter sobre o perfil instalado para o bot e grava
-// o que ele observou, conforme ou divergente. Sem observação, nada é gravado.
+// o que ele observou, conforme ou divergente. É o único caminho que gera prova
+// utilizável na admissão; ela vale ValidadePerfil a partir da observação. Sem
+// observação válida, nada é gravado.
 func AplicarPerfil(ctx context.Context, l *Loja, ad Adapter, p PedidoPerfil) (Recibo, error) {
-	if p.Comando == "" || p.Autor == "" {
-		return Recibo{}, invalido("pedido de perfil sem comando ou autor")
+	if p.Comando == "" || p.Autor == "" || p.Agora.IsZero() || ad == nil {
+		return Recibo{}, invalido("pedido de perfil exige comando, autor, relógio e adapter")
 	}
 	e, err := l.Estado(ctx)
 	if err != nil {
@@ -572,18 +681,28 @@ func AplicarPerfil(ctx context.Context, l *Loja, ad Adapter, p PedidoPerfil) (Re
 	if err != nil {
 		return Recibo{}, fmt.Errorf("perfil do bot %s não foi observado: %w", b.ID, err)
 	}
-	dados, err := json.Marshal(DadosPerfilAplicar{Bot: b.ID, Revisao: b.Revisao, Observado: obs})
+	err = gravarRelido(ctx, l, p.Comando, p.Autor, horaDe(p.Agora, p.Relogio), func(e Estado, agora time.Time) (gravacao, error) {
+		return gravacao{tipo: cmdPerfilConferir, conferido: true,
+			dados: DadosPerfilAplicar{Bot: b.ID, Revisao: e.Bots[b.ID].Revisao, Agora: agora, Observado: obs}}, nil
+	})
 	if err != nil {
 		return Recibo{}, err
 	}
-	return l.Executar(ctx, Comando{ID: p.Comando, Autor: p.Autor, Revisao: e.Revisao, Tipo: CmdPerfilAplicar, Dados: dados})
+	depois, err := l.Estado(ctx)
+	if err != nil {
+		return Recibo{}, err
+	}
+	nb := depois.Bots[b.ID]
+	resultado, _ := json.Marshal(ResultadoPerfil{Bot: nb.ID, Conforme: nb.PerfilAplicado != nil && nb.PerfilAplicado.Divergencia == "",
+		Conferida: nb.PerfilAplicado != nil && nb.PerfilAplicado.Conferida, Revisao: nb.Revisao})
+	return Recibo{Revisao: depois.Revisao, Resultado: resultado}, nil
 }
 
 // Despachar inicia, por pedido explícito, a execução de uma tentativa já
 // reivindicada. Nunca é chamado por leitura. A ordem é fixa: efeito pendente é
 // só consultado pela chave (nunca reiniciado); senão confere fence, capacidades
 // observadas e perfil no runtime, grava a intenção, chama o adapter uma vez e
-// grava o resultado. Erro ambíguo deixa o efeito incerto.
+// grava o resultado sobre o estado relido. Erro ambíguo deixa o efeito incerto.
 func Despachar(ctx context.Context, l *Loja, ad Adapter, p PedidoDespacho) (ResultadoDespacho, error) {
 	switch {
 	case !p.Habilitar || !p.Confirmar:
@@ -606,7 +725,7 @@ func Despachar(ctx context.Context, l *Loja, ad Adapter, p PedidoDespacho) (Resu
 		return ResultadoDespacho{}, bloqueado("tentativa %q desconhecida", p.Tentativa)
 	}
 	if ef, ok := efeitoPendenteDe(e, t.ID); ok {
-		return reconciliarPendente(ctx, l, ad, ef, p.Comando+":reconciliar", p.Autor, p.Agora), nil
+		return reconciliarEfeito(ctx, l, ad, ef, p.Comando+":reconciliar", p.Autor, horaDe(p.Agora, p.Relogio)), nil
 	}
 	if ef, ok := e.Efeitos[p.Efeito]; ok {
 		if ef.Tentativa != t.ID {
@@ -638,11 +757,14 @@ func Despachar(ctx context.Context, l *Loja, ad Adapter, p PedidoDespacho) (Resu
 		return ResultadoDespacho{}, bloqueado("adapter %s não consulta por chave: efeito incerto ficaria sem reconciliação", caps.Adapter)
 	}
 	obs, err := ad.PerfilAplicado(ctx, b)
-	switch {
-	case err != nil:
+	if err != nil {
 		return ResultadoDespacho{}, bloqueado("perfil do bot %s não foi observado no runtime: %w", b.ID, err)
-	case !perfilConforme(b):
-		return ResultadoDespacho{}, bloqueado("bot %s sem perfil aplicado conforme ao declarado", b.ID)
+	}
+	switch errObs := validarObservacao(obs, p.Agora); {
+	case errObs != nil:
+		return ResultadoDespacho{}, bloqueado("observação do perfil do bot %s não serve: %w", b.ID, errObs)
+	case !perfilConforme(b, p.Agora):
+		return ResultadoDespacho{}, bloqueado("bot %s sem perfil conferido, conforme ao declarado e dentro da validade", b.ID)
 	case obs.Versao != b.PerfilDeclarado.Versao || obs.Hash != HashPerfil(b.PerfilDeclarado):
 		return ResultadoDespacho{}, bloqueado("perfil do bot %s no runtime (versão %d, %s) difere do declarado; confira o perfil de novo para registrar a divergência",
 			b.ID, obs.Versao, obs.Hash)
@@ -661,29 +783,59 @@ func Despachar(ctx context.Context, l *Loja, ad Adapter, p PedidoDespacho) (Resu
 	// Daqui em diante o adapter foi chamado: nenhum caminho devolve ErrBloqueado.
 	res, errIniciar := ad.Iniciar(ctx, PedidoExecucao{Chave: p.Efeito, Tentativa: t.ID, Acao: a.ID, Bot: b.ID,
 		Missao: a.Missao, Resumo: a.Resumo, Fence: t.Fence})
-	visto := DadosEfeitoConfirmar{Efeito: p.Efeito, Fence: t.Fence, Autor: t.Autor, Agora: p.Agora, Resultado: EfeitoIncerto,
-		Detalhe: res.Detalhe}
+	visto := DadosEfeitoConfirmar{Efeito: p.Efeito, Fence: t.Fence, Autor: t.Autor, Resultado: EfeitoIncerto, Detalhe: res.Detalhe}
+	// encerramento: prova de que esta chave não iniciou e não vai iniciar.
+	var encerramento *ProvaEfeito
 	switch {
 	case errors.Is(errIniciar, ErrRecusado):
 		visto.Resultado, visto.Detalhe = EfeitoFalhou, errIniciar.Error()
 		visto.Prova = &ProvaEfeito{Referencia: "recusa do adapter antes de qualquer efeito", Fonte: caps.Adapter, Em: p.Agora}
+		encerramento = visto.Prova
 	case errIniciar != nil:
 		visto.Detalhe = errIniciar.Error()
 	case (res.Estado == EfeitoConfirmado || res.Estado == EfeitoFalhou) && provaValida(res.Prova):
 		visto.Resultado, visto.Prova = res.Estado, res.Prova
+		if provaValida(res.Encerramento) {
+			encerramento = res.Encerramento
+		}
 	case visto.Detalhe == "":
 		visto.Detalhe = "adapter não devolveu prova do resultado"
 	}
-	saida := ResultadoDespacho{Efeito: p.Efeito, Estado: visto.Resultado, Detalhe: visto.Detalhe, Iniciou: true}
-	if _, err := executarNaRevisao(ctx, l, p.Comando+":confirmar", p.Autor, CmdEfeitoConfirmar, visto); err != nil {
-		saida.Estado = EfeitoPreparado
-		return saida, fmt.Errorf("ecossistema: efeito %s iniciado, resultado não gravado (segue pendente): %w", p.Efeito, err)
+	saida := ResultadoDespacho{Efeito: p.Efeito, Estado: EfeitoPreparado, Detalhe: visto.Detalhe, Iniciou: true}
+	final, detalhe := EfeitoPreparado, visto.Detalhe
+	err = gravarRelido(ctx, l, p.Comando+":confirmar", p.Autor, horaDe(p.Agora, p.Relogio), func(e Estado, agora time.Time) (gravacao, error) {
+		final, detalhe = EfeitoPreparado, visto.Detalhe
+		if ef := e.Efeitos[p.Efeito]; ef.Estado != EfeitoPreparado {
+			final = ef.Estado
+			return gravacao{}, fmt.Errorf("o efeito já foi resolvido por outro caminho como %s", ef.Estado)
+		}
+		if conferirFence(e.Tentativas[t.ID], t.Fence, t.Autor, agora) == nil {
+			d := visto
+			d.Agora = agora
+			final = visto.Resultado
+			return gravacao{tipo: CmdEfeitoConfirmar, dados: d}, nil
+		}
+		// O lease venceu (ou a tentativa mudou) durante a chamada: o resultado
+		// não entra como se fosse de dentro do lease. Com prova, vai pela
+		// reconciliação, que não renova nada.
+		rec := DadosEfeitoReconciliar{Efeito: p.Efeito, Agora: agora, Resultado: visto.Resultado, Prova: visto.Prova,
+			Encerramento: encerramento, Detalhe: visto.Detalhe}
+		if visto.Resultado == EfeitoConfirmado || (visto.Resultado == EfeitoFalhou && encerramento != nil) {
+			final = visto.Resultado
+			return gravacao{tipo: CmdEfeitoReconciliar, dados: rec}, nil
+		}
+		detalhe = "o lease venceu durante o início e o resultado ficou sem prova; o efeito segue pendente. " + visto.Detalhe
+		return gravacao{}, nil
+	})
+	saida.Estado, saida.Detalhe = final, detalhe
+	if err != nil {
+		return saida, fmt.Errorf("ecossistema: efeito %s iniciado, resultado não gravado; confira o efeito antes de qualquer novo despacho: %w", p.Efeito, err)
 	}
 	return saida, nil
 }
 
-// Reconciliar consulta o adapter pela chave de um efeito pendente e grava o
-// resultado só quando ele devolve prova. Sem prova, o efeito segue pendente.
+// Reconciliar consulta o adapter pela chave de um efeito pendente, ou de um
+// início confirmado ainda sem encerramento, e grava só o que vier com prova.
 func Reconciliar(ctx context.Context, l *Loja, ad Adapter, p PedidoReconciliacao) (ResultadoDespacho, error) {
 	if p.Comando == "" || p.Autor == "" || p.Agora.IsZero() || ad == nil {
 		return ResultadoDespacho{}, invalido("pedido de reconciliação exige comando, autor, relógio e adapter")
@@ -696,32 +848,53 @@ func Reconciliar(ctx context.Context, l *Loja, ad Adapter, p PedidoReconciliacao
 	if !ok {
 		return ResultadoDespacho{}, invalido("efeito %q desconhecido", p.Efeito)
 	}
-	if !ef.pendente() {
+	if !ef.pendente() && !(ef.Estado == EfeitoConfirmado && ef.Encerramento == nil) {
 		return ResultadoDespacho{Efeito: ef.ID, Estado: ef.Estado, Detalhe: ef.Detalhe}, nil
 	}
-	return reconciliarPendente(ctx, l, ad, ef, p.Comando, p.Autor, p.Agora), nil
+	return reconciliarEfeito(ctx, l, ad, ef, p.Comando, p.Autor, horaDe(p.Agora, p.Relogio)), nil
 }
 
-// reconciliarPendente consulta o adapter pela chave e nunca inicia nada. Erro
-// ou resposta sem prova mantêm o efeito como está, com o motivo no detalhe.
-func reconciliarPendente(ctx context.Context, l *Loja, ad Adapter, ef Efeito, comando, autor string, agora time.Time) ResultadoDespacho {
+// reconciliarEfeito consulta o adapter pela chave e nunca inicia nada. Erro,
+// resposta sem prova ou "não achei" sem encerramento definitivo mantêm o efeito
+// como está, com o motivo no detalhe. As regras são as de efeitoReconciliar.
+func reconciliarEfeito(ctx context.Context, l *Loja, ad Adapter, ef Efeito, comando, autor string, base time.Time) ResultadoDespacho {
 	saida := ResultadoDespacho{Efeito: ef.ID, Estado: ef.Estado, Detalhe: ef.Detalhe}
 	res, err := ad.Consultar(ctx, ef.ID)
-	switch {
-	case err != nil:
+	if err != nil {
 		saida.Detalhe = "consulta falhou: " + err.Error()
 		return saida
-	case (res.Estado != EfeitoConfirmado && res.Estado != EfeitoFalhou) || !provaValida(res.Prova):
+	}
+	d := DadosEfeitoReconciliar{Efeito: ef.ID, Detalhe: res.Detalhe}
+	if provaValida(res.Encerramento) {
+		d.Encerramento = res.Encerramento
+	}
+	switch {
+	case ef.Estado == EfeitoConfirmado && d.Encerramento != nil:
+		d.Resultado, d.Prova = EfeitoConfirmado, ef.Prova
+	case ef.Estado == EfeitoConfirmado:
+		saida.Detalhe = "início confirmado; a consulta não provou o encerramento da execução e a ação segue presa"
+		return saida
+	case res.Estado == EfeitoConfirmado && provaValida(res.Prova):
+		d.Resultado, d.Prova = EfeitoConfirmado, res.Prova
+	case res.Estado == EfeitoFalhou && provaValida(res.Prova) && d.Encerramento != nil:
+		d.Resultado, d.Prova = EfeitoFalhou, res.Prova
+	case res.Estado == EfeitoFalhou:
+		saida.Detalhe = "a consulta não achou a execução, mas não provou o encerramento definitivo da chave; o efeito segue pendente"
+		return saida
+	default:
 		if res.Detalhe != "" {
 			saida.Detalhe = res.Detalhe
 		}
 		return saida
 	}
-	if _, err := executarNaRevisao(ctx, l, comando, autor, CmdEfeitoReconciliar,
-		DadosEfeitoReconciliar{Efeito: ef.ID, Agora: agora, Resultado: res.Estado, Prova: res.Prova, Detalhe: res.Detalhe}); err != nil {
+	err = gravarRelido(ctx, l, comando, autor, base, func(_ Estado, agora time.Time) (gravacao, error) {
+		d.Agora = agora
+		return gravacao{tipo: CmdEfeitoReconciliar, dados: d}, nil
+	})
+	if err != nil {
 		saida.Detalhe = "reconciliação não gravada: " + err.Error()
 		return saida
 	}
-	saida.Estado, saida.Detalhe = res.Estado, res.Detalhe
+	saida.Estado, saida.Detalhe = d.Resultado, res.Detalhe
 	return saida
 }

@@ -41,9 +41,12 @@ type PedidoExecucao struct {
 // ResultadoExecucao é o que o adapter sabe do efeito: confirmado ou falhou só
 // com Prova; no resto, incerto.
 type ResultadoExecucao struct {
-	Estado  string       `json:"estado"`
-	Prova   *ProvaEfeito `json:"prova,omitempty"`
-	Detalhe string       `json:"detalhe,omitempty"`
+	Estado string       `json:"estado"`
+	Prova  *ProvaEfeito `json:"prova,omitempty"`
+	// Encerramento só é preenchido quando o runtime prova que a chave acabou
+	// de vez (cancelada ou finalizada) e não pode mais iniciar.
+	Encerramento *ProvaEfeito `json:"encerramento,omitempty"`
+	Detalhe      string       `json:"detalhe,omitempty"`
 }
 
 // Adapter é a fronteira com um runtime de execução. Capacidades e

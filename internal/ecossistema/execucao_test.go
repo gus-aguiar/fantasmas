@@ -2,6 +2,7 @@ package ecossistema
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
@@ -42,17 +43,30 @@ func recusar(t *testing.T, l *Loja, nome, tipo string, dados any, quer error) {
 	}
 }
 
-// observado é a observação sintética de que o runtime tem o perfil declarado.
-func observado(b Bot) ObservacaoPerfil {
+// observadoEm é a observação sintética de que o runtime tem o perfil declarado.
+func observadoEm(b Bot, em time.Time) ObservacaoPerfil {
 	return ObservacaoPerfil{Versao: b.PerfilDeclarado.Versao, Hash: HashPerfil(b.PerfilDeclarado),
-		Fonte: "verificador-sintetico", ConferidoEm: agoraTeste}
+		Fonte: "verificador-sintetico", ConferidoEm: em}
 }
 
-// botPronto salva o bot e registra o perfil aplicado conforme o declarado.
+func observado(b Bot) ObservacaoPerfil { return observadoEm(b, agoraTeste) }
+
+// conferir registra o perfil pelo caminho atestado: AplicarPerfil consultando
+// um adapter sintético que observa o declarado naquele instante.
+func conferir(t *testing.T, l *Loja, bot string, em time.Time) {
+	t.Helper()
+	_, err := AplicarPerfil(ctxTeste, l, &adapterFalso{quando: em},
+		PedidoPerfil{Comando: fmt.Sprintf("perfil-%d", seqTeste.Add(1)), Autor: "gengar", Bot: bot, Agora: em})
+	if err != nil {
+		t.Fatalf("AplicarPerfil %s: %v", bot, err)
+	}
+}
+
+// botPronto salva o bot e confere o perfil aplicado conforme o declarado.
 func botPronto(t *testing.T, l *Loja, b Bot) Bot {
 	t.Helper()
 	salvarBot(t, l, b)
-	exigir(t, l, CmdPerfilAplicar, DadosPerfilAplicar{Bot: b.ID, Revisao: 1, Observado: observado(b)})
+	conferir(t, l, b.ID, agoraTeste)
 	return estadoDe(t, l).Bots[b.ID]
 }
 
@@ -192,28 +206,58 @@ func TestAdmissao(t *testing.T) {
 		mesmaVersao.PerfilDeclarado.Instrucoes = "faça y"
 		recusar(t, l, "conteúdo mudou sem subir a versão", CmdBotSalvar, mesmaVersao, ErrInvalido)
 
-		// Observação divergente fica registrada como divergência e não admite.
-		diverge := observado(cru)
-		diverge.Hash = HashPerfil(Perfil{Versao: 1, Modelo: "modelo-sintetico", Instrucoes: "outra coisa"})
-		exigir(t, l, CmdPerfilAplicar, DadosPerfilAplicar{Bot: "dev", Revisao: 1, Observado: diverge})
+		// Observação divergente do adapter fica registrada e não admite.
+		outroHash := HashPerfil(Perfil{Versao: 1, Modelo: "modelo-sintetico", Instrucoes: "outra coisa"})
+		ad := &adapterFalso{}
+		ad.perfil = func(b Bot) (ObservacaoPerfil, error) {
+			o := observado(b)
+			o.Hash = outroHash
+			return o, nil
+		}
+		aplicar := func(nome string) error {
+			_, err := AplicarPerfil(ctxTeste, l, ad, PedidoPerfil{Comando: nome, Autor: "gengar", Bot: "dev", Agora: agoraTeste})
+			return err
+		}
+		if err := aplicar("p-div"); err != nil {
+			t.Fatalf("aplicar divergente: %v", err)
+		}
 		b := estadoDe(t, l).Bots["dev"]
-		if b.PerfilAplicado == nil || b.PerfilAplicado.Divergencia == "" || b.PerfilAplicado.Hash != diverge.Hash {
+		if b.PerfilAplicado == nil || !b.PerfilAplicado.Conferida || b.PerfilAplicado.Divergencia == "" || b.PerfilAplicado.Hash != outroHash {
 			t.Fatalf("divergência não foi preservada: %+v", b.PerfilAplicado)
 		}
 		recusar(t, l, "perfil divergente", CmdTentativaClaim, claimDe("t1", "a", cru, agoraTeste), ErrAdmissao)
 
-		semFonte := observado(cru)
-		semFonte.Fonte = ""
-		recusar(t, l, "observação sem fonte", CmdPerfilAplicar, DadosPerfilAplicar{Bot: "dev", Revisao: 2, Observado: semFonte}, ErrInvalido)
-		semHash := observado(cru)
-		semHash.Hash = "v1"
-		recusar(t, l, "observação sem hash", CmdPerfilAplicar, DadosPerfilAplicar{Bot: "dev", Revisao: 2, Observado: semHash}, ErrInvalido)
-		recusar(t, l, "revisão do bot errada", CmdPerfilAplicar, DadosPerfilAplicar{Bot: "dev", Revisao: 1, Observado: observado(cru)}, ErrRevisao)
+		// Observação malformada, futura ou velha do adapter não é gravada.
+		for nome, estraga := range map[string]func(*ObservacaoPerfil){
+			"sem fonte": func(o *ObservacaoPerfil) { o.Fonte = "" },
+			"sem hash":  func(o *ObservacaoPerfil) { o.Hash = "v1" },
+			"sem data":  func(o *ObservacaoPerfil) { o.ConferidoEm = time.Time{} },
+			"futura":    func(o *ObservacaoPerfil) { o.ConferidoEm = agoraTeste.Add(time.Hour) },
+			"vencida":   func(o *ObservacaoPerfil) { o.ConferidoEm = agoraTeste.Add(-ValidadePerfil - time.Second) },
+		} {
+			ad.perfil = func(b Bot) (ObservacaoPerfil, error) {
+				o := observado(b)
+				estraga(&o)
+				return o, nil
+			}
+			if err := aplicar("p-ruim-" + nome); !errors.Is(err, ErrInvalido) {
+				t.Errorf("observação %s: erro = %v, quer ErrInvalido", nome, err)
+			}
+		}
+		if rev := estadoDe(t, l).Bots["dev"].Revisao; rev != b.Revisao {
+			t.Fatalf("observação inválida mudou o bot: revisão %d, era %d", rev, b.Revisao)
+		}
+		recusar(t, l, "revisão do bot errada", CmdPerfilAplicar,
+			DadosPerfilAplicar{Bot: "dev", Revisao: 1, Agora: agoraTeste, Observado: observado(cru)}, ErrRevisao)
 
-		exigir(t, l, CmdPerfilAplicar, DadosPerfilAplicar{Bot: "dev", Revisao: 2, Observado: observado(cru)})
+		ad.perfil = nil
+		if err := aplicar("p-ok"); err != nil {
+			t.Fatalf("aplicar conforme: %v", err)
+		}
 		b = estadoDe(t, l).Bots["dev"]
-		if b.PerfilAplicado.Divergencia != "" || b.PerfilAplicado.Hash != HashPerfil(cru.PerfilDeclarado) {
-			t.Fatalf("perfil conforme não registrado: %+v", b.PerfilAplicado)
+		if p := b.PerfilAplicado; !p.Conferida || p.Divergencia != "" || p.Hash != HashPerfil(cru.PerfilDeclarado) ||
+			!p.ValidaAte.Equal(agoraTeste.Add(ValidadePerfil)) {
+			t.Fatalf("perfil conforme não registrado: %+v", p)
 		}
 
 		// Redeclarar numa versão nova invalida a prova antiga até nova conferência.
@@ -222,10 +266,13 @@ func TestAdmissao(t *testing.T) {
 		v2.PerfilDeclarado = Perfil{Versao: 2, Modelo: "modelo-sintetico", Instrucoes: "faça y"}
 		salvarBot(t, l, v2)
 		recusar(t, l, "prova de versão antiga", CmdTentativaClaim, claimDe("t1", "a", cru, agoraTeste), ErrAdmissao)
-		rev := estadoDe(t, l).Bots["dev"].Revisao
-		exigir(t, l, CmdPerfilAplicar, DadosPerfilAplicar{Bot: "dev", Revisao: rev, Observado: observado(v2)})
-		recusar(t, l, "versão observada regrediu", CmdPerfilAplicar,
-			DadosPerfilAplicar{Bot: "dev", Revisao: rev + 1, Observado: observado(cru)}, ErrInvalido)
+		if err := aplicar("p-v2"); err != nil {
+			t.Fatalf("aplicar v2: %v", err)
+		}
+		ad.perfil = func(Bot) (ObservacaoPerfil, error) { return observado(cru), nil }
+		if err := aplicar("p-regride"); !errors.Is(err, ErrInvalido) {
+			t.Errorf("versão observada regrediu: erro = %v, quer ErrInvalido", err)
+		}
 		exigir(t, l, CmdTentativaClaim, claimDe("t1", "a", cru, agoraTeste))
 	})
 
@@ -335,6 +382,7 @@ func TestLeaseFence(t *testing.T) {
 
 	// Nova tentativa ganha fence maior; resultado da antiga é rejeitado.
 	recusar(t, l, "ID de tentativa repetido", CmdTentativaClaim, claimDe("t1", "a", dev, vencido), ErrInvalido)
+	conferir(t, l, "dev", vencido)
 	exigir(t, l, CmdTentativaClaim, claimDe("t2", "a", dev, vencido))
 	if f := estadoDe(t, l).Tentativas["t2"].Fence; f != 2 {
 		t.Fatalf("fence novo = %d, quer 2", f)
@@ -372,15 +420,18 @@ func TestLeaseFence(t *testing.T) {
 
 // adapterFalso é um adapter sintético: conta chamadas e devolve o roteiro.
 type adapterFalso struct {
-	caps       Capacidades
-	perfil     func(Bot) (ObservacaoPerfil, error)
-	iniciar    func(PedidoExecucao) (ResultadoExecucao, error)
-	consultar  func(string) (ResultadoExecucao, error)
-	iniciados  []PedidoExecucao
-	consultas  []string
-	aoIniciar  func(PedidoExecucao)
-	capsErro   error
-	capsVistas int
+	mu          sync.Mutex
+	quando      time.Time // data das observações de perfil; vazio é agoraTeste
+	aoConsultar func()
+	caps        Capacidades
+	perfil      func(Bot) (ObservacaoPerfil, error)
+	iniciar     func(PedidoExecucao) (ResultadoExecucao, error)
+	consultar   func(string) (ResultadoExecucao, error)
+	iniciados   []PedidoExecucao
+	consultas   []string
+	aoIniciar   func(PedidoExecucao)
+	capsErro    error
+	capsVistas  int
 }
 
 func (a *adapterFalso) Capacidades(context.Context) (Capacidades, error) {
@@ -392,19 +443,35 @@ func (a *adapterFalso) PerfilAplicado(_ context.Context, b Bot) (ObservacaoPerfi
 	if a.perfil != nil {
 		return a.perfil(b)
 	}
-	return observado(b), nil
+	if a.quando.IsZero() {
+		return observado(b), nil
+	}
+	return observadoEm(b, a.quando), nil
 }
 
 func (a *adapterFalso) Iniciar(_ context.Context, p PedidoExecucao) (ResultadoExecucao, error) {
+	a.mu.Lock()
 	a.iniciados = append(a.iniciados, p)
+	a.mu.Unlock()
 	if a.aoIniciar != nil {
 		a.aoIniciar(p)
 	}
 	return a.iniciar(p)
 }
 
+func (a *adapterFalso) inicios() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return len(a.iniciados)
+}
+
 func (a *adapterFalso) Consultar(_ context.Context, chave string) (ResultadoExecucao, error) {
+	a.mu.Lock()
 	a.consultas = append(a.consultas, chave)
+	a.mu.Unlock()
+	if a.aoConsultar != nil {
+		a.aoConsultar()
+	}
 	if a.consultar == nil {
 		return ResultadoExecucao{Estado: EfeitoIncerto, Detalhe: "sem prova"}, nil
 	}
@@ -532,11 +599,20 @@ func TestEfeitoIncertoNaoRepete(t *testing.T) {
 	recusar(t, l, "reconciliar com resultado desconhecido", CmdEfeitoReconciliar, DadosEfeitoReconciliar{Efeito: "efeito-1", Agora: vencido,
 		Resultado: "talvez", Prova: &ProvaEfeito{Referencia: "r", Fonte: "f", Em: vencido}}, ErrInvalido)
 
-	// Reconciliação com prova libera a ação; só então há nova tentativa e novo início.
+	// "Não achei" com prova não libera: falta o encerramento definitivo da chave.
 	ad.consultar = func(string) (ResultadoExecucao, error) {
 		return ResultadoExecucao{Estado: EfeitoFalhou, Prova: &ProvaEfeito{Referencia: "listagem-sintetica", Fonte: "falso", Em: vencido}}, nil
 	}
-	rec, err := Reconciliar(ctxTeste, l, ad, PedidoReconciliacao{Comando: "rec1", Autor: "gengar", Efeito: "efeito-1", Agora: vencido})
+	rec, err := Reconciliar(ctxTeste, l, ad, PedidoReconciliacao{Comando: "rec0", Autor: "gengar", Efeito: "efeito-1", Agora: vencido})
+	if e := estadoDe(t, l); err != nil || rec.Estado != EfeitoIncerto || e.Acoes["a"].Estado != AcaoReconciliar {
+		t.Fatalf("não achei liberou a ação: %+v, %v, ação %s", rec, err, e.Acoes["a"].Estado)
+	}
+	// Reconciliação com encerramento provado libera a ação; só então há nova tentativa e novo início.
+	ad.consultar = func(string) (ResultadoExecucao, error) {
+		return ResultadoExecucao{Estado: EfeitoFalhou, Prova: &ProvaEfeito{Referencia: "listagem-sintetica", Fonte: "falso", Em: vencido},
+			Encerramento: &ProvaEfeito{Referencia: "chave-cancelada-sintetica", Fonte: "falso", Em: vencido}}, nil
+	}
+	rec, err = Reconciliar(ctxTeste, l, ad, PedidoReconciliacao{Comando: "rec1", Autor: "gengar", Efeito: "efeito-1", Agora: vencido})
 	if err != nil || rec.Estado != EfeitoFalhou {
 		t.Fatalf("reconciliar = %+v, %v", rec, err)
 	}
@@ -547,9 +623,11 @@ func TestEfeitoIncertoNaoRepete(t *testing.T) {
 	recusar(t, l, "reconciliar efeito já resolvido", CmdEfeitoReconciliar, DadosEfeitoReconciliar{Efeito: "efeito-1", Agora: vencido,
 		Resultado: EfeitoConfirmado, Prova: &ProvaEfeito{Referencia: "r", Fonte: "f", Em: vencido}}, ErrInvalido)
 
+	conferir(t, l, "dev", vencido)
 	exigir(t, l, CmdTentativaClaim, claimDe("t2", "a", dev, vencido))
 	f2 := estadoDe(t, l).Tentativas["t2"].Fence
 	ad.aoIniciar = nil
+	ad.quando = vencido
 	ad.iniciar = func(p PedidoExecucao) (ResultadoExecucao, error) {
 		return ResultadoExecucao{Estado: EfeitoConfirmado, Prova: &ProvaEfeito{Referencia: "sessao-" + p.Chave, Fonte: "falso", Em: vencido}}, nil
 	}
@@ -621,5 +699,299 @@ func TestLeaseSchemaAnterior(t *testing.T) {
 	}
 	if v, depois := foto(); v != 1 || depois != antes {
 		t.Errorf("recusa alterou o arquivo: versão %d, snapshot mudou = %v", v, depois != antes)
+	}
+}
+
+// contarEventos conta os eventos de um tipo de comando.
+func contarEventos(t *testing.T, caminho, tipo string) int {
+	t.Helper()
+	var n int
+	if err := bruto(t, caminho).QueryRow(`SELECT count(*) FROM eventos WHERE tipo = ?`, tipo).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func provaTeste(ref string, em time.Time) *ProvaEfeito {
+	return &ProvaEfeito{Referencia: ref, Fonte: "falso", Em: em}
+}
+
+func confirmaInicio(p PedidoExecucao) (ResultadoExecucao, error) {
+	return ResultadoExecucao{Estado: EfeitoConfirmado, Prova: provaTeste("sessao-"+p.Chave, agoraTeste)}, nil
+}
+
+// TestEfeitoRelogioAvanca (I1): outro comando avança o relógio da loja enquanto
+// o adapter trabalha; o resultado do efeito não se perde.
+func TestEfeitoRelogioAvanca(t *testing.T) {
+	t.Run("durante Iniciar e Consultar", func(t *testing.T) {
+		l, _ := abrirTemp(t)
+		dev := botPronto(t, l, botTeste("dev", ""))
+		outro := botPronto(t, l, botTeste("outro", ""))
+		salvarAcao(t, l, acaoNossa("a", "dev"))
+		salvarAcao(t, l, acaoNossa("b", "outro"))
+		exigir(t, l, CmdTentativaClaim, claimDe("t1", "a", dev, agoraTeste))
+		ad := &adapterFalso{caps: capsProntas(), iniciar: confirmaInicio}
+		ad.aoIniciar = func(PedidoExecucao) {
+			exigir(t, l, CmdTentativaClaim, claimDe("tb", "b", outro, agoraTeste.Add(time.Minute)))
+		}
+		res, err := Despachar(ctxTeste, l, ad, pedidoDe("d1", "t1", "efeito-1", 1, dev, agoraTeste))
+		if err != nil || res.Estado != EfeitoConfirmado || !res.Iniciou {
+			t.Fatalf("despacho com relógio avançado = %+v, %v", res, err)
+		}
+		if ef := estadoDe(t, l).Efeitos["efeito-1"]; ef.Estado != EfeitoConfirmado {
+			t.Fatalf("resultado perdido: efeito %+v", ef)
+		}
+
+		// Mesma corrida na consulta de um efeito incerto.
+		ad.aoIniciar = nil
+		ad.iniciar = func(PedidoExecucao) (ResultadoExecucao, error) { return ResultadoExecucao{}, errors.New("caiu") }
+		fb := estadoDe(t, l).Tentativas["tb"].Fence
+		res, err = Despachar(ctxTeste, l, ad, pedidoDe("d2", "tb", "efeito-b", fb, outro, agoraTeste.Add(time.Minute)))
+		if err != nil || res.Estado != EfeitoIncerto {
+			t.Fatalf("despacho ambíguo = %+v, %v", res, err)
+		}
+		ad.aoConsultar = func() {
+			exigir(t, l, CmdTentativaRenovar, DadosRenovar{Tentativa: "t1", Fence: 1, Autor: autorDe(dev),
+				Agora: agoraTeste.Add(2 * time.Minute), DuracaoSeg: 300})
+		}
+		ad.consultar = func(chave string) (ResultadoExecucao, error) {
+			return ResultadoExecucao{Estado: EfeitoConfirmado, Prova: provaTeste("sessao-"+chave, agoraTeste)}, nil
+		}
+		rec, err := Reconciliar(ctxTeste, l, ad, PedidoReconciliacao{Comando: "rec1", Autor: "gengar", Efeito: "efeito-b", Agora: agoraTeste.Add(time.Minute)})
+		if err != nil || rec.Estado != EfeitoConfirmado {
+			t.Fatalf("reconciliação com relógio avançado = %+v, %v", rec, err)
+		}
+		if ef := estadoDe(t, l).Efeitos["efeito-b"]; ef.Estado != EfeitoConfirmado {
+			t.Fatalf("prova da consulta perdida: efeito %+v", ef)
+		}
+	})
+
+	t.Run("lease vence durante Iniciar", func(t *testing.T) {
+		l, caminho := abrirTemp(t)
+		dev := botPronto(t, l, botTeste("dev", ""))
+		botPronto(t, l, botTeste("outro", ""))
+		salvarAcao(t, l, acaoNossa("a", "dev"))
+		exigir(t, l, CmdTentativaClaim, claimDe("t1", "a", dev, agoraTeste))
+		vencido := agoraTeste.Add(6 * time.Minute)
+		ad := &adapterFalso{caps: capsProntas(), iniciar: confirmaInicio}
+		ad.aoIniciar = func(PedidoExecucao) { conferir(t, l, "outro", vencido) }
+		res, err := Despachar(ctxTeste, l, ad, pedidoDe("d1", "t1", "efeito-1", 1, dev, agoraTeste))
+		if err != nil || res.Estado != EfeitoConfirmado || !res.Iniciou {
+			t.Fatalf("despacho com lease vencido no meio = %+v, %v", res, err)
+		}
+		// O resultado não entrou como se fosse dentro do lease, e o lease não foi estendido.
+		if c, r := contarEventos(t, caminho, CmdEfeitoConfirmar), contarEventos(t, caminho, CmdEfeitoReconciliar); c != 0 || r != 1 {
+			t.Errorf("eventos: efeito.confirmar %d (quer 0), efeito.reconciliar %d (quer 1)", c, r)
+		}
+		if tt := estadoDe(t, l).Tentativas["t1"]; !tt.LeaseAte.Equal(agoraTeste.Add(5 * time.Minute)) {
+			t.Errorf("lease foi estendido: %+v", tt)
+		}
+		recusar(t, l, "renovar depois do lease", CmdTentativaRenovar,
+			DadosRenovar{Tentativa: "t1", Fence: 1, Autor: autorDe(dev), Agora: vencido, DuracaoSeg: 300}, ErrFence)
+	})
+}
+
+// TestAdmissaoPerfilAtestado (I2): só a conferência feita por AplicarPerfil,
+// dentro da validade, admite claim; o despacho valida a observação do adapter.
+func TestAdmissaoPerfilAtestado(t *testing.T) {
+	l, _ := abrirTemp(t)
+	dev := botTeste("dev", "")
+	salvarBot(t, l, dev)
+	salvarAcao(t, l, acaoNossa("a", "dev"))
+
+	// Ateste manual com o hash derivado do declarado fica registrado, mas não admite.
+	exigir(t, l, CmdPerfilAplicar, DadosPerfilAplicar{Bot: "dev", Revisao: 1, Agora: agoraTeste, Observado: observado(dev)})
+	if p := estadoDe(t, l).Bots["dev"].PerfilAplicado; p == nil || p.Conferida || !p.ValidaAte.IsZero() {
+		t.Fatalf("ateste manual ganhou selo de conferido: %+v", p)
+	}
+	recusar(t, l, "ateste manual", CmdTentativaClaim, claimDe("t1", "a", dev, agoraTeste), ErrAdmissao)
+
+	// O selo não é um campo do comando.
+	forjado, _ := json.Marshal(map[string]any{"bot": "dev", "revisao": 2, "agora": agoraTeste, "conferida": true,
+		"valida_ate": agoraTeste.Add(time.Hour), "observado": observado(dev)})
+	e := estadoDe(t, l)
+	_, err := l.Executar(ctxTeste, Comando{ID: "forja", Autor: "gengar", Revisao: e.Revisao, Tipo: CmdPerfilAplicar, Dados: forjado})
+	exigirErro(t, err, ErrInvalido)
+	interno, _ := json.Marshal(DadosPerfilAplicar{Bot: "dev", Revisao: 2, Agora: agoraTeste, Observado: observado(dev)})
+	_, err = l.Executar(ctxTeste, Comando{ID: "forja-tipo", Autor: "gengar", Revisao: e.Revisao, Tipo: "perfil.conferir", Dados: interno})
+	exigirErro(t, err, ErrInvalido)
+	recusar(t, l, "depois da forja", CmdTentativaClaim, claimDe("t1", "a", dev, agoraTeste), ErrAdmissao)
+
+	conferir(t, l, "dev", agoraTeste)
+	limite := agoraTeste.Add(ValidadePerfil)
+	if p := estadoDe(t, l).Bots["dev"].PerfilAplicado; !p.Conferida || !p.ValidaAte.Equal(limite) {
+		t.Fatalf("conferência pelo adapter = %+v", p)
+	}
+	recusar(t, l, "prova vencida", CmdTentativaClaim, claimDe("t1", "a", dev, limite.Add(time.Second)), ErrAdmissao)
+	exigir(t, l, CmdTentativaClaim, claimDe("t1", "a", dev, limite))
+
+	// No despacho, observação do adapter sem data, sem fonte ou velha bloqueia.
+	ad := &adapterFalso{caps: capsProntas(), iniciar: confirmaInicio}
+	for nome, estraga := range map[string]func(*ObservacaoPerfil){
+		"sem data":  func(o *ObservacaoPerfil) { o.ConferidoEm = time.Time{} },
+		"sem fonte": func(o *ObservacaoPerfil) { o.Fonte = "" },
+		"vencida":   func(o *ObservacaoPerfil) { o.ConferidoEm = agoraTeste.Add(-time.Second) },
+	} {
+		ad.perfil = func(b Bot) (ObservacaoPerfil, error) {
+			o := observadoEm(b, limite)
+			estraga(&o)
+			return o, nil
+		}
+		_, err := Despachar(ctxTeste, l, ad, pedidoDe("d0", "t1", "efeito-1", 1, dev, limite))
+		if !errors.Is(err, ErrBloqueado) || ad.inicios() != 0 || len(estadoDe(t, l).Efeitos) != 0 {
+			t.Errorf("observação %s: erro = %v, inícios %d", nome, err, ad.inicios())
+		}
+	}
+	ad.perfil, ad.quando = nil, limite
+	if res, err := Despachar(ctxTeste, l, ad, pedidoDe("d1", "t1", "efeito-1", 1, dev, limite)); err != nil || res.Estado != EfeitoConfirmado {
+		t.Fatalf("despacho com observação válida = %+v, %v", res, err)
+	}
+}
+
+// TestEfeitoEmVoo (I3): com a chamada de início ainda em voo, consulta e
+// reconciliação manual não reclassificam o efeito nem liberam segundo início.
+func TestEfeitoEmVoo(t *testing.T) {
+	l, _ := abrirTemp(t)
+	dev := botPronto(t, l, botTeste("dev", ""))
+	salvarAcao(t, l, acaoNossa("a", "dev"))
+	exigir(t, l, CmdTentativaClaim, claimDe("t1", "a", dev, agoraTeste))
+
+	entrou, soltar := make(chan struct{}), make(chan struct{})
+	ad := &adapterFalso{caps: capsProntas()}
+	ad.iniciar = func(p PedidoExecucao) (ResultadoExecucao, error) {
+		if ad.inicios() == 1 {
+			close(entrou)
+			<-soltar
+		}
+		return confirmaInicio(p)
+	}
+	naoAchei := func(string) (ResultadoExecucao, error) {
+		return ResultadoExecucao{Estado: EfeitoFalhou, Prova: provaTeste("listagem sem a chave", agoraTeste)}, nil
+	}
+	ad.consultar = naoAchei
+	type saida struct {
+		res ResultadoDespacho
+		err error
+	}
+	feito := make(chan saida, 1)
+	go func() {
+		res, err := Despachar(ctxTeste, l, ad, pedidoDe("d1", "t1", "efeito-1", 1, dev, agoraTeste))
+		feito <- saida{res, err}
+	}()
+	<-entrou
+
+	res, err := Despachar(ctxTeste, l, ad, pedidoDe("d2", "t1", "efeito-2", 1, dev, agoraTeste))
+	if err != nil || res.Iniciou || res.Efeito != "efeito-1" || res.Estado != EfeitoPreparado {
+		t.Errorf("segundo despacho em voo = %+v, %v", res, err)
+	}
+	rec, err := Reconciliar(ctxTeste, l, ad, PedidoReconciliacao{Comando: "rec1", Autor: "gengar", Efeito: "efeito-1", Agora: agoraTeste})
+	if err != nil || rec.Estado != EfeitoPreparado {
+		t.Errorf("reconciliação em voo = %+v, %v", rec, err)
+	}
+	fim := provaTeste("cancelamento-sintetico", agoraTeste)
+	for nome, d := range map[string]DadosEfeitoReconciliar{
+		"falhou por não achar":    {Efeito: "efeito-1", Agora: agoraTeste, Resultado: EfeitoFalhou, Prova: provaTeste("não achei", agoraTeste)},
+		"falhou com encerramento": {Efeito: "efeito-1", Agora: agoraTeste, Resultado: EfeitoFalhou, Prova: provaTeste("r", agoraTeste), Encerramento: fim},
+		"confirmado por terceiro": {Efeito: "efeito-1", Agora: agoraTeste, Resultado: EfeitoConfirmado, Prova: provaTeste("r", agoraTeste)},
+	} {
+		recusar(t, l, "em voo: "+nome, CmdEfeitoReconciliar, d, ErrInvalido)
+	}
+	if ef := estadoDe(t, l).Efeitos["efeito-1"]; ef.Estado != EfeitoPreparado || ad.inicios() != 1 {
+		t.Fatalf("em voo: efeito %s, inícios %d", ef.Estado, ad.inicios())
+	}
+
+	close(soltar)
+	if r := <-feito; r.err != nil || r.res.Estado != EfeitoConfirmado {
+		t.Fatalf("despacho original = %+v, %v", r.res, r.err)
+	}
+	if ef := estadoDe(t, l).Efeitos["efeito-1"]; ef.Estado != EfeitoConfirmado {
+		t.Fatalf("confirmação do original perdida: %+v", ef)
+	}
+	_, err = Despachar(ctxTeste, l, ad, pedidoDe("d3", "t1", "efeito-3", 1, dev, agoraTeste))
+	if !errors.Is(err, ErrBloqueado) || ad.inicios() != 1 {
+		t.Fatalf("segundo início = %v, inícios %d", err, ad.inicios())
+	}
+
+	// Lease vencido também não prova ausência: efeito preparado de um despacho
+	// que morreu só é dado por falho com encerramento definitivo da chave.
+	l2, _ := abrirTemp(t)
+	dev2 := botPronto(t, l2, botTeste("dev", ""))
+	salvarAcao(t, l2, acaoNossa("a", "dev"))
+	exigir(t, l2, CmdTentativaClaim, claimDe("t1", "a", dev2, agoraTeste))
+	exigir(t, l2, CmdEfeitoPreparar, DadosEfeitoPreparar{Efeito: "efeito-1", Tentativa: "t1", Fence: 1, Autor: autorDe(dev2),
+		Agora: agoraTeste, Adapter: "falso", Tipo: TipoEfeitoInicio})
+	vencido := agoraTeste.Add(6 * time.Minute)
+	exigir(t, l2, CmdTentativaExpirar, DadosExpirar{Tentativa: "t1", Agora: vencido})
+	ad2 := &adapterFalso{caps: capsProntas(), consultar: naoAchei}
+	rec, err = Reconciliar(ctxTeste, l2, ad2, PedidoReconciliacao{Comando: "rec1", Autor: "gengar", Efeito: "efeito-1", Agora: vencido})
+	if e := estadoDe(t, l2); err != nil || rec.Estado != EfeitoPreparado || e.Acoes["a"].Estado != AcaoReconciliar {
+		t.Fatalf("lease vencido + não achei = %+v, %v, ação %s", rec, err, e.Acoes["a"].Estado)
+	}
+	recusar(t, l2, "manual sem encerramento", CmdEfeitoReconciliar, DadosEfeitoReconciliar{Efeito: "efeito-1", Agora: vencido,
+		Resultado: EfeitoFalhou, Prova: provaTeste("não achei", vencido)}, ErrInvalido)
+	recusar(t, l2, "encerramento sem fonte", CmdEfeitoReconciliar, DadosEfeitoReconciliar{Efeito: "efeito-1", Agora: vencido,
+		Resultado: EfeitoFalhou, Prova: provaTeste("r", vencido), Encerramento: &ProvaEfeito{Referencia: "r", Em: vencido}}, ErrInvalido)
+	exigir(t, l2, CmdEfeitoReconciliar, DadosEfeitoReconciliar{Efeito: "efeito-1", Agora: vencido, Resultado: EfeitoFalhou,
+		Prova: provaTeste("r", vencido), Encerramento: provaTeste("cancelamento-sintetico", vencido)})
+	if e := estadoDe(t, l2); e.Acoes["a"].Estado != AcaoAberta || e.Tentativas["t1"].Estado != TentativaAbandonada {
+		t.Fatalf("encerramento provado não liberou: %s / %s", e.Acoes["a"].Estado, e.Tentativas["t1"].Estado)
+	}
+}
+
+// TestEfeitoConfirmadoSeguraAcao (M1): início confirmado segura a ação depois
+// do lease até o encerramento conferido da execução antiga.
+func TestEfeitoConfirmadoSeguraAcao(t *testing.T) {
+	l, _ := abrirTemp(t)
+	dev := botPronto(t, l, botTeste("dev", ""))
+	salvarAcao(t, l, acaoNossa("a", "dev"))
+	exigir(t, l, CmdTentativaClaim, claimDe("t1", "a", dev, agoraTeste))
+	ad := &adapterFalso{caps: capsProntas(), iniciar: confirmaInicio}
+	if res, err := Despachar(ctxTeste, l, ad, pedidoDe("d1", "t1", "efeito-1", 1, dev, agoraTeste)); err != nil || res.Estado != EfeitoConfirmado {
+		t.Fatalf("despacho = %+v, %v", res, err)
+	}
+	vencido := agoraTeste.Add(6 * time.Minute)
+	exigir(t, l, CmdTentativaExpirar, DadosExpirar{Tentativa: "t1", Agora: vencido})
+	conferir(t, l, "dev", vencido)
+	segura := func(nome string) {
+		t.Helper()
+		e := estadoDe(t, l)
+		if e.Acoes["a"].Estado != AcaoReconciliar || e.Tentativas["t1"].Estado != TentativaReconciliar {
+			t.Fatalf("%s: ação %s, tentativa %s; quer as duas em reconciliação", nome, e.Acoes["a"].Estado, e.Tentativas["t1"].Estado)
+		}
+		if esc, _ := Proxima(e, "dev", "", vencido); esc.Acao != nil {
+			t.Fatalf("%s: ação oferecida com execução antiga confirmada", nome)
+		}
+		recusar(t, l, nome+": claim", CmdTentativaClaim, claimDe("t2", "a", dev, vencido), ErrAdmissao)
+	}
+	segura("após expirar")
+
+	ad.consultar = func(chave string) (ResultadoExecucao, error) {
+		return ResultadoExecucao{Estado: EfeitoConfirmado, Prova: provaTeste("sessao-"+chave, vencido)}, nil
+	}
+	rec, err := Reconciliar(ctxTeste, l, ad, PedidoReconciliacao{Comando: "rec1", Autor: "gengar", Efeito: "efeito-1", Agora: vencido})
+	if err != nil || rec.Estado != EfeitoConfirmado {
+		t.Fatalf("reconciliar confirmado = %+v, %v", rec, err)
+	}
+	segura("após confirmar de novo")
+	recusar(t, l, "confirmado vira falhou", CmdEfeitoReconciliar, DadosEfeitoReconciliar{Efeito: "efeito-1", Agora: vencido,
+		Resultado: EfeitoFalhou, Prova: provaTeste("r", vencido), Encerramento: provaTeste("fim", vencido)}, ErrInvalido)
+	recusar(t, l, "confirmado sem encerramento", CmdEfeitoReconciliar, DadosEfeitoReconciliar{Efeito: "efeito-1", Agora: vencido,
+		Resultado: EfeitoConfirmado, Prova: provaTeste("r", vencido)}, ErrInvalido)
+
+	ad.consultar = func(chave string) (ResultadoExecucao, error) {
+		return ResultadoExecucao{Estado: EfeitoConfirmado, Prova: provaTeste("sessao-"+chave, vencido),
+			Encerramento: provaTeste("sessao-encerrada-sintetica", vencido)}, nil
+	}
+	rec, err = Reconciliar(ctxTeste, l, ad, PedidoReconciliacao{Comando: "rec2", Autor: "gengar", Efeito: "efeito-1", Agora: vencido})
+	e := estadoDe(t, l)
+	if err != nil || rec.Estado != EfeitoConfirmado || e.Efeitos["efeito-1"].Encerramento == nil ||
+		e.Acoes["a"].Estado != AcaoAberta || e.Tentativas["t1"].Estado != TentativaAbandonada {
+		t.Fatalf("encerramento conferido = %+v, %v; ação %s, tentativa %s", rec, err, e.Acoes["a"].Estado, e.Tentativas["t1"].Estado)
+	}
+	exigir(t, l, CmdTentativaClaim, claimDe("t2", "a", dev, vencido))
+	ad.quando = vencido
+	res, err := Despachar(ctxTeste, l, ad, pedidoDe("d2", "t2", "efeito-2", e.Fence+1, dev, vencido))
+	if err != nil || !res.Iniciou || ad.inicios() != 2 {
+		t.Fatalf("novo início depois do encerramento = %+v, %v (inícios %d)", res, err, ad.inicios())
 	}
 }

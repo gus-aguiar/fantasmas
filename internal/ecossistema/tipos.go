@@ -85,6 +85,10 @@ const (
 	CmdEfeitoReconciliar = "efeito.reconciliar"
 )
 
+// cmdPerfilConferir é o tipo interno da gravação atestada de perfil. Aparece
+// nos eventos, mas só AplicarPerfil o emite: de fora, é recusado.
+const cmdPerfilConferir = "perfil.conferir"
+
 // Estados de um efeito externo. Preparado e incerto são pendentes: seguram a
 // tentativa e a ação até a reconciliação.
 const (
@@ -96,6 +100,10 @@ const (
 
 // TipoEfeitoInicio é o efeito de iniciar a execução de uma tentativa no runtime.
 const TipoEfeitoInicio = "inicio"
+
+// ValidadePerfil é por quanto tempo uma conferência de perfil vale: para
+// admitir claim depois de gravada e como idade máxima de uma observação.
+const ValidadePerfil = 5 * time.Minute
 
 // Limites do lease de uma tentativa.
 const (
@@ -119,7 +127,7 @@ type Estado struct {
 	Bots       map[string]Bot       `json:"bots"`
 	Acoes      map[string]Acao      `json:"acoes"`
 	Tentativas map[string]Tentativa `json:"tentativas"`
-	// Campos da fatia de execução. Snapshot antigo sem eles é lido como vazio.
+	// Campos da fatia de execução, presentes desde o schema 2.
 	Efeitos  map[string]Efeito         `json:"efeitos"`
 	Entregas map[string]AutoriaEntrega `json:"entregas"`
 	// Fence é o contador global: cada claim recebe o próximo.
@@ -201,8 +209,11 @@ type Efeito struct {
 	Estado      string       `json:"estado"`
 	PreparadoEm time.Time    `json:"preparado_em"`
 	Prova       *ProvaEfeito `json:"prova,omitempty"`
-	Detalhe     string       `json:"detalhe,omitempty"`
-	Revisao     int64        `json:"revisao"`
+	// Encerramento prova que a execução externa desta chave acabou de vez: não
+	// roda mais e não pode mais começar. "Não achei" não é encerramento.
+	Encerramento *ProvaEfeito `json:"encerramento,omitempty"`
+	Detalhe      string       `json:"detalhe,omitempty"`
+	Revisao      int64        `json:"revisao"`
 }
 
 // Perfil é a configuração declarada de um bot, versionada.
@@ -226,6 +237,12 @@ type ProvaPerfil struct {
 	// observado era o declarado.
 	Divergencia string    `json:"divergencia,omitempty"`
 	ConferidoEm time.Time `json:"conferido_em"`
+	// Conferida diz que a observação veio de AplicarPerfil, com consulta ao
+	// adapter. Ateste manual (comando cru) fica com false e não admite claim.
+	// Não existe nos dados do comando: quem comanda não escolhe este selo.
+	Conferida bool `json:"conferida,omitempty"`
+	// ValidaAte é até quando a prova conferida admite claim.
+	ValidaAte time.Time `json:"valida_ate"`
 }
 
 // Bot é um papel durável. Missao é o escopo: vazia vale para todas as missões.
@@ -297,6 +314,11 @@ type Comando struct {
 	Revisao int64           `json:"revisao"`
 	Tipo    string          `json:"tipo"`
 	Dados   json.RawMessage `json:"dados"`
+	// conferido marca a gravação atestada de perfil feita por AplicarPerfil
+	// depois de consultar o adapter. Não é exportado nem serializado: comando
+	// vindo de JSON ou de outro pacote nunca o carrega. É fronteira de uma CLI
+	// local, não autenticação.
+	conferido bool
 }
 
 // Recibo é a resposta durável de um comando aceito. Revisao é a revisão global
@@ -345,6 +367,7 @@ func estadoVazio() Estado {
 type DadosPerfilAplicar struct {
 	Bot       string           `json:"bot"`
 	Revisao   int64            `json:"revisao"`
+	Agora     time.Time        `json:"agora"`
 	Observado ObservacaoPerfil `json:"observado"`
 }
 
@@ -410,11 +433,12 @@ type DadosEfeitoConfirmar struct {
 // DadosEfeitoReconciliar resolve um efeito pendente com prova, mesmo depois do
 // lease. Não usa fence: quem reconcilia não é a tentativa.
 type DadosEfeitoReconciliar struct {
-	Efeito    string       `json:"efeito"`
-	Agora     time.Time    `json:"agora"`
-	Resultado string       `json:"resultado"`
-	Prova     *ProvaEfeito `json:"prova,omitempty"`
-	Detalhe   string       `json:"detalhe,omitempty"`
+	Efeito       string       `json:"efeito"`
+	Agora        time.Time    `json:"agora"`
+	Resultado    string       `json:"resultado"`
+	Prova        *ProvaEfeito `json:"prova,omitempty"`
+	Encerramento *ProvaEfeito `json:"encerramento,omitempty"`
+	Detalhe      string       `json:"detalhe,omitempty"`
 }
 
 // ResultadoTentativa é o Resultado dos comandos de tentativa.
@@ -436,8 +460,10 @@ type ResultadoEfeito struct {
 
 // ResultadoPerfil é o Resultado de perfil.aplicar: se o observado era o declarado.
 type ResultadoPerfil struct {
-	Bot         string `json:"bot"`
-	Conforme    bool   `json:"conforme"`
-	Divergencia string `json:"divergencia,omitempty"`
-	Revisao     int64  `json:"revisao"`
+	Bot         string    `json:"bot"`
+	Conforme    bool      `json:"conforme"`
+	Conferida   bool      `json:"conferida"`
+	ValidaAte   time.Time `json:"valida_ate"`
+	Divergencia string    `json:"divergencia,omitempty"`
+	Revisao     int64     `json:"revisao"`
 }

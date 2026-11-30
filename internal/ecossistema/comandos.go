@@ -18,6 +18,7 @@ var manipuladores = map[string]manipulador{
 	CmdBotSalvar:         botSalvar,
 	CmdAcaoSalvar:        acaoSalvar,
 	CmdPerfilAplicar:     perfilAplicar,
+	cmdPerfilConferir:    perfilConferir,
 	CmdTentativaClaim:    tentativaClaim,
 	CmdTentativaRenovar:  tentativaRenovar,
 	CmdTentativaConcluir: tentativaConcluir,
@@ -37,6 +38,8 @@ func conferirComando(c Comando) (string, error) {
 		return "", invalido("comando %s sem autor", c.ID)
 	case c.Revisao < 0:
 		return "", invalido("comando %s com revisão esperada negativa", c.ID)
+	case c.Tipo == cmdPerfilConferir && !c.conferido:
+		return "", invalido("%s só é gravado por AplicarPerfil, depois de consultar o adapter", c.Tipo)
 	case manipuladores[c.Tipo] == nil:
 		return "", invalido("tipo de comando %q desconhecido", c.Tipo)
 	case len(bytes.TrimSpace(c.Dados)) == 0:
@@ -189,6 +192,8 @@ func validarEstado(e Estado) error {
 			return invalido("efeito %s com estado %q desconhecido", id, ef.Estado)
 		case (ef.Estado == EfeitoConfirmado || ef.Estado == EfeitoFalhou) && !provaValida(ef.Prova):
 			return invalido("efeito %s está %s sem prova", id, ef.Estado)
+		case ef.Encerramento != nil && (ef.pendente() || !provaValida(ef.Encerramento)):
+			return invalido("efeito %s com encerramento inválido", id)
 		}
 	}
 	for id, ent := range e.Entregas {
