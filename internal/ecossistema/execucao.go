@@ -309,6 +309,9 @@ func tentativaClaim(e *Estado, c Comando) (any, error) {
 	case b.Missao != "" && b.Missao != a.Missao:
 		return recusa("ação %s está fora do escopo do bot %s", a.ID, b.ID)
 	}
+	if ok, motivo := politicaAcao(b, a); !ok {
+		return recusa("ação %s não permitida pela política: %s", a.ID, motivo)
+	}
 	if motivo := retencao(*e, a, d.Agora); motivo != "" {
 		return recusa("ação %s retida: %s", a.ID, motivo)
 	}
@@ -741,8 +744,8 @@ func Despachar(ctx context.Context, l *Loja, ad Adapter, p PedidoDespacho) (Resu
 	}
 	b := e.Bots[t.Bot]
 	a := e.Acoes[t.Acao]
-	if !b.Habilitado {
-		return ResultadoDespacho{}, bloqueado("bot %s está desabilitado", b.ID)
+	if ok, motivo := politicaAcao(b, a); !ok {
+		return ResultadoDespacho{}, bloqueado("ação %s não permitida pela política: %s", a.ID, motivo)
 	}
 
 	caps, err := ad.Capacidades(ctx)

@@ -464,6 +464,10 @@ func itemDeAcao(e Estado, a Acao, agora time.Time) Item {
 			it.Causa, it.ProximoPasso = "ação nossa sem bot", "atribuir bot com "+CmdAcaoSalvar
 		case !e.Bots[a.Bot].Habilitado:
 			it.Secao, it.Causa, it.ProximoPasso = SecaoTriagem, "bot "+a.Bot+" desabilitado", "atribuir outro bot ou propor a reabilitação"
+		case !acaoPermitida(e.Bots[a.Bot], a):
+			_, causa := politicaAcao(e.Bots[a.Bot], a)
+			it.Secao, it.QuemAge, it.Causa = SecaoTriagem, AtorHumano, causa
+			it.ProximoPasso = "atribuir bot com as ferramentas e o escopo requeridos, ou propor mudança de perfil"
 		default:
 			it.Secao, it.ProximoPasso = SecaoFila, "bot "+a.Bot+" reivindica com "+CmdTentativaClaim
 			if estado, causa := EstadoPerfil(e.Bots[a.Bot], agora); estado != PerfilConforme {
@@ -630,7 +634,7 @@ func itemDeProposta(e Estado, p PropostaPerfil) Item {
 	for _, id := range chavesOrdenadas(e.Avaliacoes) {
 		if av := e.Avaliacoes[id]; av.Proposta == p.ID {
 			it.Detalhes = append(it.Detalhes, Detalhe{Rotulo: "avaliação sintética", Valor: fmt.Sprintf("%d cenários sobre a política, sem rede", len(av.Resultados)),
-				Estado: map[bool]string{true: "conforme", false: "não conforme"}[av.Conforme], Referencia: av.Prova, Em: ptr(av.Em)})
+				Estado: av.Veredito, Causa: fmt.Sprintf("campos não observados: %v", av.NaoObservado), Referencia: av.Prova, Em: ptr(av.Em)})
 		}
 	}
 	switch {
@@ -643,6 +647,8 @@ func itemDeProposta(e Estado, p PropostaPerfil) Item {
 		it.Secao, it.ProximoPasso = SecaoTriagem, "propor de novo: a configuração do bot mudou desde a proposta"
 	case avaliacaoConforme(e, p):
 		it.Secao, it.ProximoPasso = SecaoAtencao, "aprovar ou recusar com "+CmdPerfilAprovar
+	case avaliacaoDecidivel(e, p):
+		it.Secao, it.ProximoPasso = SecaoAtencao, "reconhecer o limite da avaliação antes de aprovar, ou recusar com "+CmdPerfilAprovar
 	default:
 		it.Secao, it.ProximoPasso = SecaoTriagem, "rodar a avaliação sintética com "+CmdAvaliacaoRegistrar
 	}

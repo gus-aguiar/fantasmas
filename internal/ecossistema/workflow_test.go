@@ -106,7 +106,7 @@ func TestWorkflowComProva(t *testing.T) {
 	exigir(t, l, CmdTentativaConcluir, DadosConcluir{Tentativa: "tr", Fence: 2, Autor: autorDe(revisor), Agora: agoraTeste,
 		Evidencia: evidenciaDe("rev", "h1", agoraTeste)})
 	recusarComo(t, l, "gate sem parecer registrado", pessoaTeste, CmdGateDecidir, gate, ErrInvalido)
-	exigir(t, l, CmdRevisaoRegistrar, parecer)
+	exigirComo(t, l, revisor.Autoria, CmdRevisaoRegistrar, parecer)
 	e = estadoDe(t, l)
 	if p := e.Objetivos["ent"].Pareceres; len(p) != 1 || p[0].Head != "h1" || p[0].Revisor.Identidade != revisor.Autoria ||
 		p[0].Autor.Identidade != dev.Autoria {
@@ -262,13 +262,10 @@ func TestWorkflowComProva(t *testing.T) {
 	for i := range novoHead.Criterios {
 		novoHead.Criterios[i].Atestado = nil
 	}
-	exigir(t, l, CmdEntregaSalvar, novoHead)
+	recusar(t, l, "HEAD não muda depois do gate aprovado", CmdEntregaSalvar, novoHead, ErrInvalido)
 	e = estadoDe(t, l)
-	if ok, causa := RevisaoValida(e, "ent"); ok || causa == "" {
-		t.Fatalf("revisão do HEAD antigo segue valendo no novo")
-	}
-	if est, _ := EstadoCriterio(e, "ent", "ci"); est != CriterioInsuficiente {
-		t.Fatalf("critério ci no HEAD novo = %q, quer insuficiente", est)
+	if e.Objetivos["ent"].Head != "h1" {
+		t.Fatalf("HEAD mudou depois do gate aprovado")
 	}
 	if o := e.Objetivos["ent"]; len(o.Pareceres) != 1 || len(o.Gates) != 1 || len(o.Marcos) != 1 || o.Criterios[0].Atestado == nil {
 		t.Fatalf("histórico da entrega se perdeu na edição: %+v", o)

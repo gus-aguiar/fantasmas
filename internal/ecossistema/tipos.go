@@ -328,6 +328,9 @@ type Acao struct {
 	Objetivo string `json:"objetivo,omitempty"`
 	// Gate marca a ação humana que só gate.decidir conclui.
 	Gate bool `json:"gate,omitempty"`
+	// Ferramentas são as que a ação requer do perfil do bot: o claim só é
+	// admitido se a política permitir todas.
+	Ferramentas []string `json:"ferramentas,omitempty"`
 	// Revisa marca a ação como revisão de uma entrega; o claim exige autoria
 	// independente da entrega e o mesmo HEAD.
 	Revisa       *AlvoRevisao `json:"revisa,omitempty"`

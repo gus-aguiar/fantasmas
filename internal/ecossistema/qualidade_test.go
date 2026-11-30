@@ -12,11 +12,17 @@ import (
 func mudarPerfil(t *testing.T, l *Loja, id string, novo ConfigBot) {
 	t.Helper()
 	p := "prop-" + id + "-" + time.Duration(seqTeste.Add(1)).String()
+	antes := ConfigDe(estadoDe(t, l).Bots[id])
+	cenarios := []Cenario{{ID: "controle", Ferramenta: "ferramenta-inexistente", Permitido: false}}
+	for _, ferramenta := range append(append([]string{}, antes.Perfil.Ferramentas...), novo.Perfil.Ferramentas...) {
+		permitido, _ := PoliticaFerramenta(novo, ferramenta, novo.Missao)
+		cenarios = append(cenarios, Cenario{ID: "cenario-" + time.Duration(len(cenarios)).String(), Ferramenta: ferramenta, Missao: novo.Missao, Permitido: permitido})
+	}
 	exigir(t, l, CmdPerfilPropor, DadosPerfilPropor{ID: p, Bot: id, Novo: novo, Causa: "ajuste sintético", Rollback: "voltar à versão anterior",
-		Cenarios: []Cenario{{ID: "nada", Ferramenta: "ferramenta-inexistente", Permitido: false}}, Agora: agoraTeste})
+		Cenarios: cenarios, Agora: agoraTeste})
 	exigir(t, l, CmdAvaliacaoRegistrar, DadosAvaliacaoRegistrar{ID: "av-" + p, Proposta: p, Agora: agoraTeste})
 	exigirComo(t, l, pessoaTeste, CmdPerfilAprovar, DadosPerfilAprovar{Proposta: p, Revisao: 1, Decisao: GateAprovado,
-		Humano: pessoaTeste, Motivo: "ok", Agora: agoraTeste})
+		Humano: pessoaTeste, Motivo: "ok", ReconheceLimite: true, Agora: agoraTeste})
 }
 
 func TestQualidadeBots(t *testing.T) {
@@ -105,10 +111,10 @@ func TestQualidadeBots(t *testing.T) {
 	// Cenário que a política não cumpre deixa a proposta sem aprovação.
 	ruim := proposta
 	ruim.ID = "p2"
-	ruim.Cenarios = []Cenario{{ID: "apaga", Ferramenta: "apagar", Permitido: true}}
+	ruim.Cenarios = []Cenario{{ID: "escreve", Ferramenta: "escrever", Permitido: true}, {ID: "apaga", Ferramenta: "apagar", Permitido: true}}
 	exigir(t, l, CmdPerfilPropor, ruim)
 	exigir(t, l, CmdAvaliacaoRegistrar, DadosAvaliacaoRegistrar{ID: "av2", Proposta: "p2", Agora: agoraTeste})
-	if av := estadoDe(t, l).Avaliacoes["av2"]; av.Conforme || av.Resultados[0].Passou {
+	if av := estadoDe(t, l).Avaliacoes["av2"]; av.Conforme || av.Resultados[1].Passou {
 		t.Fatalf("avaliação de cenário não cumprido saiu conforme: %+v", av)
 	}
 	reprovada := aprovar
@@ -173,6 +179,7 @@ func TestQualidadeBots(t *testing.T) {
 	exigir(t, l, CmdAvaliacaoRegistrar, DadosAvaliacaoRegistrar{ID: "av3", Proposta: "p3", Agora: agoraTeste})
 	trocar := aprovar
 	trocar.Proposta = "p3"
+	trocar.ReconheceLimite = true
 	recusarComo(t, l, "trocar autoria com tentativa viva", pessoaTeste, CmdPerfilAprovar, trocar, ErrInvalido)
 }
 

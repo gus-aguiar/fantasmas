@@ -224,6 +224,19 @@ func conferirOrigem(oQue string, rank int, referencia, autor string, em, agora t
 	return nil
 }
 
+// conferirAteste impede que bot conhecido assine ou registre ateste humano.
+// A autoria é auditável; ações humanas e decisões exigem ainda a própria pessoa.
+func conferirAteste(e Estado, c Comando, rank int, autor string) error {
+	if rank == RankAteste {
+		for id, b := range e.Bots {
+			if autor == id || autor == b.Autoria || c.Autor == id || c.Autor == b.Autoria {
+				return invalido("%s: ateste humano não é assinado nem registrado por bot", c.Tipo)
+			}
+		}
+	}
+	return nil
+}
+
 // criterioDe devolve o critério da entrega e a posição dele.
 func criterioDe(o Entrega, id string) (Criterio, int) {
 	for i, c := range o.Criterios {
@@ -334,8 +347,8 @@ func RevisaoValida(e Estado, entrega string) (bool, string) {
 
 // entregaSalvar cria ou edita a entrega de negócio. Pareceres, gates, marcos e
 // atestes não entram por aqui e são preservados; critério existente não é
-// removido nem alterado. Mudar o HEAD é permitido e deixa a prova antiga
-// insuficiente, sem apagá-la.
+// removido nem alterado. Antes de gate aprovado, mudar o HEAD deixa a prova
+// antiga insuficiente; depois dele, outro HEAD exige nova entrega e novo gate.
 func entregaSalvar(e *Estado, c Comando) (any, error) {
 	var o Entrega
 	if err := decodificar(c.Dados, &o); err != nil {
@@ -350,6 +363,13 @@ func entregaSalvar(e *Estado, c Comando) (any, error) {
 		return nil, fmt.Errorf("%w: entrega %s está na revisão %d, esperada %d", ErrRevisao, o.ID, atual.Revisao, o.Revisao)
 	case len(o.Pareceres) > 0 || len(o.Gates) > 0 || len(o.Marcos) > 0:
 		return nil, invalido("entrega %s: pareceres, gates e marcos entram pelos comandos próprios", o.ID)
+	}
+	if o.Head != atual.Head {
+		for _, gate := range atual.Gates {
+			if gate.Decisao == GateAprovado {
+				return nil, invalido("entrega %s tem gate aprovado: use nova entrega e novo gate para outro HEAD", o.ID)
+			}
+		}
 	}
 	for i, cr := range o.Criterios {
 		if cr.Atestado != nil {
@@ -403,6 +423,9 @@ func evidenciaRegistrar(e *Estado, c Comando) (any, error) {
 	case d.Em.After(d.Agora):
 		return nil, invalido("evidência %s datada no futuro", d.ID)
 	}
+	if err := conferirAteste(*e, c, d.Rank, d.Autor); err != nil {
+		return nil, err
+	}
 	e.Observacoes[d.ID] = Observacao{ID: d.ID, Entrega: d.Entrega, Criterio: d.Criterio, Resultado: d.Resultado, Rank: d.Rank,
 		Head: d.Head, Ambiente: d.Ambiente, Empresa: d.Empresa, Referencia: d.Referencia, Autor: d.Autor, Em: d.Em, RegistradaEm: d.Agora}
 	return ResultadoSalvar{Tipo: "evidencia", ID: d.ID, Revisao: 1}, nil
@@ -428,6 +451,9 @@ func criterioAtestar(e *Estado, c Comando) (any, error) {
 		return nil, fmt.Errorf("%w: entrega %s está na revisão %d, esperada %d", ErrRevisao, o.ID, o.Revisao, d.Revisao)
 	case !temObs:
 		return nil, invalido("evidência %q desconhecida", d.Evidencia)
+	}
+	if err := conferirAteste(*e, c, obs.Rank, obs.Autor); err != nil {
+		return nil, err
 	}
 	if serve, causa := provaServe(*e, o, cr, obs); !serve {
 		return nil, invalido("critério %s da entrega %s não é atendido pela evidência %s: %s", cr.ID, o.ID, obs.ID, causa)
@@ -504,6 +530,8 @@ func revisaoRegistrar(e *Estado, c Comando) (any, error) {
 		return nil, invalido("revisão %s não foi feita sobre o HEAD %s entregue", a.ID, a.Revisa.Head)
 	case !feita.Autor.Independente(implementada.Autor):
 		return nil, invalido("revisão %s não tem autoria independente de quem implementou", a.ID)
+	case c.Autor != feita.Autor.Identidade:
+		return nil, invalido("revisão %s: só a identidade de quem revisou registra o próprio parecer", a.ID)
 	}
 	for _, p := range o.Pareceres {
 		if p.Acao == a.ID {
@@ -600,6 +628,9 @@ func acaoAtestar(e *Estado, c Comando) (any, error) {
 	if err := conferirOrigem("ateste da ação "+a.ID, ev.Rank, ev.Referencia, ev.Autor, ev.Em, d.Agora); err != nil {
 		return nil, err
 	}
+	if err := conferirAteste(*e, c, ev.Rank, ev.Autor); err != nil {
+		return nil, err
+	}
 	if a.Ator == AtorHumano {
 		if err := conferirHumano(*e, c, ev.Autor); err != nil {
 			return nil, err
@@ -635,6 +666,9 @@ func condicaoComprovar(e *Estado, c Comando) (any, error) {
 		return nil, invalido("ação %s não está aberta com condição a comprovar", a.ID)
 	}
 	if err := conferirOrigem("prova da condição de "+a.ID, d.Rank, d.Referencia, d.Autor, d.Em, d.Agora); err != nil {
+		return nil, err
+	}
+	if err := conferirAteste(*e, c, d.Rank, d.Autor); err != nil {
 		return nil, err
 	}
 	a.Condicao = &Condicao{Descricao: a.Condicao.Descricao, Prova: &Prova{Rank: d.Rank, Referencia: d.Referencia, Autor: d.Autor, Em: d.Em}}

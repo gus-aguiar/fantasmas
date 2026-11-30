@@ -48,6 +48,12 @@ func Proxima(e Estado, bot, missao string, agora time.Time) (Escolha, error) {
 		if (escopo != "" && a.Missao != escopo) || (missao != "" && a.Missao != missao) {
 			continue
 		}
+		if bot != "" {
+			if ok, motivo := politicaAcao(e.Bots[bot], a); !ok {
+				retidas = append(retidas, Retida{ID: a.ID, Motivo: motivo})
+				continue
+			}
+		}
 		if motivo := retencao(e, a, agora); motivo != "" {
 			retidas = append(retidas, Retida{ID: a.ID, Motivo: motivo})
 			continue

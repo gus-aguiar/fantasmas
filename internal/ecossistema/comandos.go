@@ -170,6 +170,11 @@ func acaoSalvar(e *Estado, c Comando) (any, error) {
 			return nil, err
 		}
 	}
+	if a.Caso != "" && (!existe || a.Caso != atual.Caso) {
+		if caso, ok := e.Casos[a.Caso]; ok && caso.Estado != CasoAberto {
+			return nil, invalido("ação %s: o caso %s está %s e não recebe trabalho novo", a.ID, caso.ID, caso.Estado)
+		}
+	}
 	if !existe && a.Condicao != nil && a.Condicao.Prova != nil {
 		return nil, invalido("ação %s: a condição nasce sem prova; a prova vem por %s", a.ID, CmdCondicaoComprovar)
 	}
@@ -195,6 +200,11 @@ func conferirEdicaoDeAcao(atual, nova Acao) error {
 	for _, d := range atual.Dependencias {
 		if !tem[d] {
 			return invalido("ação %s: a dependência %q não é retirada por salvar", atual.ID, d)
+		}
+	}
+	for _, ferramenta := range atual.Ferramentas {
+		if !contemTexto(nova.Ferramentas, ferramenta) {
+			return invalido("ação %s: ferramenta requerida %q não é retirada por salvar", atual.ID, ferramenta)
 		}
 	}
 	if atual.Gate && (!nova.Gate || nova.Objetivo != atual.Objetivo || nova.Ator != atual.Ator) {

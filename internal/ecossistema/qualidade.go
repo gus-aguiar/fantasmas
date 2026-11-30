@@ -25,6 +25,15 @@ const (
 	PerfilVencido      = "vencido"
 )
 
+// Vereditos de uma avaliação sintética. Só conforme é verde: a bancada mede
+// ferramentas, escopo e habilitação, e diz quando a mudança não passa por ela.
+const (
+	AvaliacaoConforme    = "conforme"     // tudo que mudou é observável, há cenário que distingue antes e depois, e todos passam
+	AvaliacaoNaoConforme = "nao_conforme" // algum cenário não foi cumprido pela política
+	AvaliacaoParcial     = "parcial"      // a parte observável passou; há campos mudados que a bancada não observa
+	AvaliacaoNaoAvaliada = "nao_avaliada" // nada do que mudou é observável: não avaliada por cenário sintético
+)
+
 // Tipos de achado da auditoria de um bot.
 const (
 	AchadoLicao       = "licao"
@@ -68,6 +77,8 @@ type ResultadoCenario struct {
 	Antes   Veredito `json:"antes"`
 	Depois  Veredito `json:"depois"`
 	Passou  bool     `json:"passou"`
+	// Discrimina diz se o cenário distingue a configuração de antes da proposta.
+	Discrimina bool `json:"discrimina"`
 }
 
 // PropostaPerfil é o pedido de mudança da configuração protegida de um bot,
@@ -86,8 +97,11 @@ type PropostaPerfil struct {
 	Estado     string         `json:"estado"`
 	Decisao    *DecisaoHumana `json:"decisao,omitempty"`
 	// Versao é a versão declarada que a aprovação produziu.
-	Versao  int64 `json:"versao,omitempty"`
-	Revisao int64 `json:"revisao"`
+	Versao int64 `json:"versao,omitempty"`
+	// LimiteReconhecido registra que a aprovação reconheceu o que a avaliação
+	// sintética não mediu.
+	LimiteReconhecido bool  `json:"limite_reconhecido,omitempty"`
+	Revisao           int64 `json:"revisao"`
 }
 
 // Avaliacao guarda uma execução sintética dos cenários de uma proposta sobre
@@ -100,6 +114,9 @@ type Avaliacao struct {
 	Base       string             `json:"base"`
 	Resultados []ResultadoCenario `json:"resultados"`
 	Conforme   bool               `json:"conforme"`
+	Veredito   string             `json:"veredito"`
+	// NaoObservado lista os campos mudados que a bancada sintética não mede.
+	NaoObservado []string `json:"nao_observado,omitempty"`
 	// Prova é o sha256 das entradas e dos resultados observados.
 	Prova   string    `json:"prova"`
 	Rede    bool      `json:"rede"`
@@ -147,12 +164,15 @@ type DadosPerfilPropor struct {
 // DadosPerfilAprovar é a decisão de uma pessoa sobre a proposta. Revisao é a
 // revisão própria esperada da proposta.
 type DadosPerfilAprovar struct {
-	Proposta string    `json:"proposta"`
-	Revisao  int64     `json:"revisao"`
-	Decisao  string    `json:"decisao"`
-	Humano   string    `json:"humano"`
-	Motivo   string    `json:"motivo"`
-	Agora    time.Time `json:"agora"`
+	Proposta string `json:"proposta"`
+	Revisao  int64  `json:"revisao"`
+	Decisao  string `json:"decisao"`
+	Humano   string `json:"humano"`
+	Motivo   string `json:"motivo"`
+	// ReconheceLimite é a pessoa declarando que sabe que parte da mudança (ou
+	// toda) não foi medida pela avaliação sintética.
+	ReconheceLimite bool      `json:"reconhece_limite,omitempty"`
+	Agora           time.Time `json:"agora"`
 }
 
 // DadosAvaliacaoRegistrar pede a execução dos cenários de uma proposta. Não
@@ -210,9 +230,31 @@ func baseDe(b Bot) string {
 	}{ConfigDe(b), b.PerfilDeclarado.Versao})
 }
 
-// escopoPermite diz se a missão cabe no escopo do bot. Escopo vazio vale para
-// todas. É a mesma regra da admissão do claim.
+// escopoPermite é a regra compartilhada de escopo da fila, do claim e da bancada.
 func escopoPermite(escopo, missao string) bool { return escopo == "" || escopo == missao }
+
+// politicaAcao confere a mesma habilitação, escopo e ferramentas da bancada
+// antes de uma ação entrar na fila ou ser reivindicada.
+func politicaAcao(b Bot, a Acao) (bool, string) {
+	c := ConfigDe(b)
+	if !c.Habilitado {
+		return false, "bot desabilitado"
+	}
+	if !escopoPermite(c.Missao, a.Missao) {
+		return false, "missão fora do escopo do bot"
+	}
+	for _, ferramenta := range a.Ferramentas {
+		if ok, motivo := PoliticaFerramenta(c, ferramenta, a.Missao); !ok {
+			return false, motivo
+		}
+	}
+	return true, ""
+}
+
+func acaoPermitida(b Bot, a Acao) bool {
+	ok, _ := politicaAcao(b, a)
+	return ok
+}
 
 // PoliticaFerramenta é a política do motor para o uso de uma ferramenta: bot
 // habilitado, missão dentro do escopo e ferramenta na lista do perfil.
@@ -282,8 +324,11 @@ func Auditoria(e Estado, bot string, agora time.Time) AuditoriaBot {
 			continue
 		}
 		a := Achado{Tipo: AchadoAvaliacao, Texto: "cenários da proposta " + av.Proposta + " cumpridos pela política", Referencia: av.ID, Em: av.Em}
-		if !av.Conforme {
+		switch av.Veredito {
+		case AvaliacaoNaoConforme:
 			a.Tipo, a.Texto = AchadoReprovacao, "cenários da proposta "+av.Proposta+" não cumpridos pela política"
+		case AvaliacaoParcial, AvaliacaoNaoAvaliada:
+			a.Texto = "proposta " + av.Proposta + ": mudança não avaliada integralmente pela política; limite exige decisão humana"
 		}
 		aud.Achados = append(aud.Achados, a)
 	}
@@ -304,6 +349,64 @@ func conferirConfig(c ConfigBot) error {
 		return invalido("configuração proposta sem papel ou identidade de autoria")
 	case c.Capacidade < 0 || (c.Habilitado && c.Capacidade < 1):
 		return invalido("configuração proposta com capacidade %d (habilitado exige pelo menos 1)", c.Capacidade)
+	}
+	return nil
+}
+
+// mudancasNaoObservadas lista o que a política determinística não mede. Não
+// existe avaliação de linguagem, modelo, identidade, papel ou capacidade aqui.
+func mudancasNaoObservadas(antes, depois ConfigBot) []string {
+	var campos []string
+	if antes.Perfil.Instrucoes != depois.Perfil.Instrucoes {
+		campos = append(campos, "instrucoes")
+	}
+	if antes.Perfil.Modelo != depois.Perfil.Modelo {
+		campos = append(campos, "modelo")
+	}
+	if antes.Autoria != depois.Autoria {
+		campos = append(campos, "autoria")
+	}
+	if antes.Papel != depois.Papel {
+		campos = append(campos, "papel")
+	}
+	if antes.Capacidade != depois.Capacidade {
+		campos = append(campos, "capacidade")
+	}
+	return campos
+}
+
+// conferirDiscriminacao exige um cenário que observe cada campo de política
+// alterado. A expectativa enviada não cria uma diferença de comportamento.
+func conferirDiscriminacao(antes, depois ConfigBot, cenarios []Cenario) error {
+	mudancas := map[string]ConfigBot{}
+	if antes.Habilitado != depois.Habilitado {
+		c := antes
+		c.Habilitado = depois.Habilitado
+		mudancas["habilitacao"] = c
+	}
+	if antes.Missao != depois.Missao {
+		c := antes
+		c.Missao = depois.Missao
+		mudancas["escopo"] = c
+	}
+	if resumoDe(antes.Perfil.Ferramentas) != resumoDe(depois.Perfil.Ferramentas) {
+		c := antes
+		c.Perfil.Ferramentas = depois.Perfil.Ferramentas
+		mudancas["ferramentas"] = c
+	}
+	for campo, isolada := range mudancas {
+		discrimina := false
+		for _, cen := range cenarios {
+			base := executarCenario(antes, cen)
+			diferente := executarCenario(isolada, cen)
+			if base.Permitido != diferente.Permitido && base.Permitido != executarCenario(depois, cen).Permitido {
+				discrimina = true
+				break
+			}
+		}
+		if !discrimina {
+			return invalido("mudança de %s exige cenário que distinga antes e depois", campo)
+		}
 	}
 	return nil
 }
@@ -341,6 +444,9 @@ func perfilPropor(e *Estado, c Comando) (any, error) {
 		}
 		vistos[cen.ID] = true
 	}
+	if err := conferirDiscriminacao(ConfigDe(b), novo, d.Cenarios); err != nil {
+		return nil, err
+	}
 	e.Propostas[d.ID] = PropostaPerfil{ID: d.ID, Bot: b.ID, Base: baseDe(b), Novo: novo, Causa: d.Causa, Rollback: d.Rollback,
 		Cenarios: d.Cenarios, Proponente: c.Autor, Em: d.Agora, Estado: PropostaAberta, Revisao: 1}
 	return ResultadoSalvar{Tipo: "proposta", ID: d.ID, Revisao: 1}, nil
@@ -366,13 +472,29 @@ func avaliacaoRegistrar(e *Estado, c Comando) (any, error) {
 	}
 	b := e.Bots[p.Bot]
 	antes := ConfigDe(b)
-	av := Avaliacao{ID: d.ID, Proposta: p.ID, Bot: b.ID, Base: baseDe(b), Conforme: true, Revisao: e.Revisao, Em: d.Agora}
+	av := Avaliacao{ID: d.ID, Proposta: p.ID, Bot: b.ID, Base: baseDe(b), Revisao: e.Revisao, Em: d.Agora,
+		NaoObservado: mudancasNaoObservadas(antes, p.Novo)}
+	passaram, discrimina := true, false
 	for _, cen := range p.Cenarios {
 		r := ResultadoCenario{Cenario: cen, Antes: executarCenario(antes, cen), Depois: executarCenario(p.Novo, cen)}
 		r.Passou = r.Depois.Permitido == cen.Permitido
-		av.Conforme = av.Conforme && r.Passou
+		r.Discrimina = r.Antes.Permitido != r.Depois.Permitido
+		passaram = passaram && r.Passou
+		discrimina = discrimina || r.Discrimina
 		av.Resultados = append(av.Resultados, r)
 	}
+	av.Veredito = AvaliacaoNaoConforme
+	if passaram {
+		switch {
+		case !discrimina:
+			av.Veredito = AvaliacaoNaoAvaliada
+		case len(av.NaoObservado) > 0:
+			av.Veredito = AvaliacaoParcial
+		default:
+			av.Veredito = AvaliacaoConforme
+		}
+	}
+	av.Conforme = av.Veredito == AvaliacaoConforme
 	av.Prova = resumoDe(struct {
 		Antes, Depois ConfigBot
 		Resultados    []ResultadoCenario
@@ -383,14 +505,26 @@ func avaliacaoRegistrar(e *Estado, c Comando) (any, error) {
 
 // avaliacaoConforme diz se a proposta tem avaliação conforme feita sobre a
 // mesma configuração base.
-func avaliacaoConforme(e Estado, p PropostaPerfil) bool {
+func ultimaAvaliacao(e Estado, p PropostaPerfil) (Avaliacao, bool) {
 	ultima, tem := Avaliacao{}, false
 	for _, av := range e.Avaliacoes {
 		if av.Proposta == p.ID && (!tem || av.Revisao > ultima.Revisao) {
 			ultima, tem = av, true
 		}
 	}
-	return tem && ultima.Conforme && ultima.Base == p.Base
+	return ultima, tem && ultima.Base == p.Base
+}
+
+func avaliacaoConforme(e Estado, p PropostaPerfil) bool {
+	av, tem := ultimaAvaliacao(e, p)
+	return tem && av.Veredito == AvaliacaoConforme
+}
+
+// avaliacaoDecidivel exige execução com as expectativas cumpridas. O limite
+// não observado precisa ser reconhecido separadamente na decisão humana.
+func avaliacaoDecidivel(e Estado, p PropostaPerfil) bool {
+	av, tem := ultimaAvaliacao(e, p)
+	return tem && (av.Veredito == AvaliacaoConforme || av.Veredito == AvaliacaoParcial || av.Veredito == AvaliacaoNaoAvaliada)
 }
 
 // perfilAprovar grava a decisão de uma pessoa. Aprovada, a configuração nova
@@ -428,9 +562,14 @@ func perfilAprovar(e *Estado, c Comando) (any, error) {
 		if baseDe(b) != p.Base {
 			return nil, fmt.Errorf("%w: a configuração do bot %s mudou desde a proposta %s", ErrRevisao, b.ID, p.ID)
 		}
-		if !avaliacaoConforme(*e, p) {
-			return nil, invalido("proposta %s não tem avaliação sintética conforme sobre a configuração atual", p.ID)
+		if !avaliacaoDecidivel(*e, p) {
+			return nil, invalido("proposta %s não tem avaliação sintética decidível sobre a configuração atual", p.ID)
 		}
+		av, _ := ultimaAvaliacao(*e, p)
+		if av.Veredito != AvaliacaoConforme && !d.ReconheceLimite {
+			return nil, invalido("proposta %s exige reconhecer o limite da mudança não avaliada pela política", p.ID)
+		}
+		p.LimiteReconhecido = av.Veredito != AvaliacaoConforme && d.ReconheceLimite
 		if p.Novo.Autoria != b.Autoria {
 			for _, t := range e.Tentativas {
 				if t.Bot == b.ID && t.viva() {

@@ -15,6 +15,10 @@ Cada entrada diz o que muda para quem usa; os detalhes técnicos ficam no histó
 - **Condição e dependência de uma ação não saem mais por edição**; a prova da condição tem comando próprio e não aceita relato.
 - **O arquivo do ecossistema passa ao schema 3**; arquivo do schema anterior é recusado, sem migração automática. Detalhes em `docs/ecossistema/DOMINIO.md`.
 
+**Corrige**
+- **Parecer só por quem revisou**, sem um executor ou coordenador aprovar em nome do revisor; ateste humano não aceita identidade de bot. Casos encerrados ou agrupados não recebem ações novas, e o HEAD de uma entrega com gate aprovado não muda por edição.
+- **Avaliação sintética mostra seus limites:** fila e claim usam a política de ferramentas requeridas; alterações de política precisam de cenário que distinga antes/depois. Instruções e modelo não ganham selo verde sem serem observados: a aprovação exige reconhecer explicitamente esse limite.
+
 ## 2026-11-30 · Ecossistema: tentativas e efeitos (núcleo)
 
 **Novo**
