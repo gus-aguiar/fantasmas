@@ -54,9 +54,12 @@ type ConfigBot struct {
 	Perfil     Perfil `json:"perfil"`
 }
 
-// Cenario é um caso determinístico de avaliação: o bot, com a configuração
-// avaliada, pode ou não usar a ferramenta na missão.
+// Cenario é um caso determinístico: ferramenta verifica uso de uma ferramenta;
+// acao verifica admissão sem ferramenta requerida na missão.
 type Cenario struct {
+	// Tipo vazio mantém o cenário legado de ferramenta; "acao" avalia uma
+	// ação sem ferramenta requerida, usando a política real de admissão.
+	Tipo       string `json:"tipo,omitempty"`
 	ID         string `json:"id"`
 	Ferramenta string `json:"ferramenta"`
 	Missao     string `json:"missao,omitempty"`
@@ -270,14 +273,18 @@ func PoliticaFerramenta(c ConfigBot, ferramenta, missao string) (bool, string) {
 	return true, ""
 }
 
-// executarCenario passa o cenário pela política com uma ferramenta falsa, que
-// só conta a chamada: ela roda se, e só se, a política permitiu.
+// executarCenario usa a política real de ferramenta ou de admissão de ação.
+// O cenário de ação não chama ferramenta; o de ferramenta usa uma falsa.
 func executarCenario(c ConfigBot, cen Cenario) Veredito {
+	if cen.Tipo == "acao" {
+		b := Bot{Habilitado: c.Habilitado, Missao: c.Missao, PerfilDeclarado: c.Perfil}
+		ok, motivo := politicaAcao(b, Acao{Missao: cen.Missao})
+		return Veredito{Permitido: ok, Motivo: motivo}
+	}
 	chamadas := 0
-	falsa := func() { chamadas++ }
 	ok, motivo := PoliticaFerramenta(c, cen.Ferramenta, cen.Missao)
 	if ok {
-		falsa()
+		chamadas++
 	}
 	return Veredito{Permitido: ok, Motivo: motivo, Chamadas: chamadas}
 }
@@ -439,8 +446,20 @@ func perfilPropor(e *Estado, c Comando) (any, error) {
 	}
 	vistos := map[string]bool{}
 	for _, cen := range d.Cenarios {
-		if cen.ID == "" || cen.Ferramenta == "" || vistos[cen.ID] {
-			return nil, invalido("proposta %s: cenário %q sem ID único ou sem ferramenta", d.ID, cen.ID)
+		if cen.ID == "" || vistos[cen.ID] {
+			return nil, invalido("proposta %s: cenário %q sem ID único", d.ID, cen.ID)
+		}
+		switch cen.Tipo {
+		case "", "ferramenta":
+			if cen.Ferramenta == "" {
+				return nil, invalido("proposta %s: cenário %s exige ferramenta", d.ID, cen.ID)
+			}
+		case "acao":
+			if cen.Ferramenta != "" {
+				return nil, invalido("proposta %s: cenário de ação %s é sem ferramenta requerida", d.ID, cen.ID)
+			}
+		default:
+			return nil, invalido("proposta %s: tipo de cenário %q desconhecido", d.ID, cen.Tipo)
 		}
 		vistos[cen.ID] = true
 	}
