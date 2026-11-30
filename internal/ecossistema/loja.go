@@ -72,6 +72,12 @@ type consulta interface {
 // banco para escrita. Recusa diretório ou arquivo já existente com permissão
 // para grupo ou outros, e arquivo com schema que não conhece.
 func Abrir(caminho string) (*Loja, error) {
+	return abrir(caminho, esperaTravaMs)
+}
+
+// abrir é o Abrir com a espera pela trava (em ms, por tentativa) escolhida por
+// quem chama; os testes de trava presa usam uma espera curta.
+func abrir(caminho string, esperaMs int) (*Loja, error) {
 	caminho, err := filepath.Abs(caminho)
 	if err != nil {
 		return nil, fmt.Errorf("ecossistema: caminho do banco: %w", err)
@@ -103,7 +109,7 @@ func Abrir(caminho string) (*Loja, error) {
 		return nil, fmt.Errorf("ecossistema: criar banco: %w", err)
 	}
 
-	db, err := sql.Open("sqlite", dsn(caminho, false))
+	db, err := sql.Open("sqlite", dsn(caminho, false, esperaMs))
 	if err != nil {
 		return nil, fmt.Errorf("ecossistema: abrir banco: %w", err)
 	}
@@ -131,7 +137,7 @@ func Ler(ctx context.Context, caminho string) (Estado, error) {
 	if err := conferirArquivo(caminho); err != nil {
 		return Estado{}, err
 	}
-	db, err := sql.Open("sqlite", dsn(caminho, true))
+	db, err := sql.Open("sqlite", dsn(caminho, true, esperaTravaMs))
 	if err != nil {
 		return Estado{}, fmt.Errorf("ecossistema: abrir banco: %w", err)
 	}
@@ -357,9 +363,9 @@ func conferirArquivo(caminho string) error {
 
 // dsn monta o endereço do driver. Escrita usa BEGIN IMMEDIATE; leitura abre
 // com mode=ro, que não cria arquivo.
-func dsn(caminho string, somenteLeitura bool) string {
+func dsn(caminho string, somenteLeitura bool, esperaMs int) string {
 	base := "file:" + (&url.URL{Path: caminho}).EscapedPath() +
-		fmt.Sprintf("?_pragma=busy_timeout(%d)", esperaTravaMs)
+		fmt.Sprintf("?_pragma=busy_timeout(%d)", esperaMs)
 	if somenteLeitura {
 		return base + "&mode=ro"
 	}

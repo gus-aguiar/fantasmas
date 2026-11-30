@@ -86,8 +86,8 @@ func botSalvar(e *Estado, c Comando) (any, error) {
 }
 
 // acaoSalvar cria ou edita uma ação. Salvar só cria ação aberta e só leva de
-// aberta a cancelada: reivindicar e concluir são de outros comandos. Ação
-// concluída ou cancelada não é mais editada.
+// aberta a cancelada: reivindicar e concluir são de outros comandos. Só ação
+// aberta é editada; reivindicada, concluída ou cancelada não muda por aqui.
 func acaoSalvar(e *Estado, c Comando) (any, error) {
 	var a Acao
 	if err := decodificar(c.Dados, &a); err != nil {
@@ -109,9 +109,9 @@ func acaoSalvar(e *Estado, c Comando) (any, error) {
 	switch {
 	case !existe && a.Estado != AcaoAberta:
 		return nil, invalido("ação %s: salvar só cria ação aberta, não %q", a.ID, a.Estado)
-	case atual.Estado == AcaoConcluida || atual.Estado == AcaoCancelada:
-		return nil, invalido("ação %s está %s e não é mais editada", a.ID, atual.Estado)
-	case a.Estado != atual.Estado && !(atual.Estado == AcaoAberta && a.Estado == AcaoCancelada):
+	case atual.Estado != AcaoAberta:
+		return nil, invalido("ação %s está %s e não é editada por salvar", a.ID, atual.Estado)
+	case a.Estado != AcaoAberta && a.Estado != AcaoCancelada:
 		return nil, invalido("ação %s: salvar não leva de %q a %q", a.ID, atual.Estado, a.Estado)
 	}
 	a.Revisao = atual.Revisao + 1
