@@ -15,6 +15,7 @@ type manipulador func(e *Estado, c Comando) (any, error)
 
 // manipuladores é o roteador único de comandos. Comando novo entra aqui.
 var manipuladores = map[string]manipulador{
+	CmdPoliticaDefinir:   politicaDefinir,
 	CmdBotSalvar:         botSalvar,
 	CmdAcaoSalvar:        acaoSalvar,
 	CmdPerfilAplicar:     perfilAplicar,
@@ -216,6 +217,9 @@ func conferirEdicaoDeAcao(atual, nova Acao) error {
 // validarEstado confere o snapshot inteiro: campos, referências, ciclos e
 // escopo. Roda depois de cada comando e a cada leitura do banco.
 func validarEstado(e Estado) error {
+	if e.Politica.CapacidadeGlobal < 1 || e.Politica.CapacidadeGlobal > 64 || e.Politica.Revisao < 0 {
+		return invalido("política global inválida")
+	}
 	if e.Revisao < 0 {
 		return invalido("revisão global negativa")
 	}

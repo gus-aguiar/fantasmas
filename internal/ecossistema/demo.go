@@ -38,6 +38,7 @@ func (m *montagemDemo) cmd(autor, tipo string, dados any) {
 func Demo(agora time.Time) Estado {
 	m := &montagemDemo{e: estadoVazio()}
 	antigo, cedo, recente := agora.Add(-48*time.Hour), agora.Add(-2*time.Hour), agora.Add(-2*time.Minute)
+	m.cmd(pessoaDemo, CmdPoliticaDefinir, DadosPoliticaDefinir{CapacidadeGlobal: 2, Humano: pessoaDemo, Agora: antigo})
 
 	for _, numero := range []string{"1001", "1002"} {
 		m.cmd("conector-demo", CmdTicketImportar, DadosTicketImportar{Fonte: "portal-demo", Portal: "atendimento", Numero: numero,

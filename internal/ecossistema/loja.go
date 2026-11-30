@@ -18,9 +18,9 @@ import (
 // versaoSchema é o schema que este binário sabe ler e escrever, guardado no
 // user_version do arquivo. A versão 2 acrescenta ao snapshot os efeitos, as
 // entregas, o fence e o relógio; a 3, os tickets, casos, entregas de negócio,
-// propostas de perfil, rotinas e alertas. Não há migração automática: arquivo de outra
+// propostas de perfil, rotinas e alertas; a 4, a política global. Não há migração automática: arquivo de outra
 // versão é recusado com ErrSchema, sem ser alterado, tanto ao ler quanto ao abrir.
-const versaoSchema = 3
+const versaoSchema = 4
 
 // Espera pela trava de escrita: o SQLite aguarda esperaTravaMs por tentativa e
 // a loja tenta tentativasTrava vezes antes de devolver ErrOcupado.
@@ -212,7 +212,11 @@ func (l *Loja) Executar(ctx context.Context, c Comando) (Recibo, error) {
 	if c.Revisao != e.Revisao {
 		return Recibo{}, fmt.Errorf("%w: global está em %d, comando %s esperava %d", ErrRevisao, e.Revisao, c.ID, c.Revisao)
 	}
-	resultado, err := aplicar(&e, c)
+	aplicado, err := comHoraDoHost(c)
+	if err != nil {
+		return Recibo{}, err
+	}
+	resultado, err := aplicar(&e, aplicado)
 	if err != nil {
 		return Recibo{}, err
 	}
@@ -230,7 +234,7 @@ func (l *Loja) Executar(ctx context.Context, c Comando) (Recibo, error) {
 		return Recibo{}, fmt.Errorf("%w: snapshot mudou durante o comando %s", ErrRevisao, c.ID)
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO eventos (revisao, comando, autor, tipo, dados, em) VALUES (?, ?, ?, ?, ?, ?)`,
-		e.Revisao, c.ID, c.Autor, c.Tipo, dados, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+		e.Revisao, c.ID, c.Autor, c.Tipo, string(aplicado.Dados), time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
 		return Recibo{}, erroDeBanco("gravar evento", err)
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO recibos (comando, autor, tipo, revisao_esperada, dados, revisao, resultado) VALUES (?, ?, ?, ?, ?, ?, ?)`,

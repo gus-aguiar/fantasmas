@@ -143,6 +143,7 @@ const (
 // Estado é o snapshot durável. Revisao é a revisão global: sobe um a cada
 // comando aceito. Cada entidade mutável guarda também a própria revisão.
 type Estado struct {
+	Politica   Politica             `json:"politica"`
 	Revisao    int64                `json:"revisao"`
 	Bots       map[string]Bot       `json:"bots"`
 	Acoes      map[string]Acao      `json:"acoes"`
@@ -367,7 +368,8 @@ type Comando struct {
 	// depois de consultar o adapter. Não é exportado nem serializado: comando
 	// vindo de JSON ou de outro pacote nunca o carrega. É fronteira de uma CLI
 	// local, não autenticação.
-	conferido bool
+	conferido   bool
+	executadoEm *time.Time
 }
 
 // Recibo é a resposta durável de um comando aceito. Revisao é a revisão global
@@ -401,6 +403,7 @@ type Escolha struct {
 // estadoVazio devolve um Estado na revisão zero com os mapas prontos.
 func estadoVazio() Estado {
 	return Estado{
+		Politica:   Politica{CapacidadeGlobal: 1},
 		Bots:       map[string]Bot{},
 		Acoes:      map[string]Acao{},
 		Tentativas: map[string]Tentativa{},

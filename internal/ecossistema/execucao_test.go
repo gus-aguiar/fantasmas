@@ -74,7 +74,7 @@ func autorDe(b Bot) Autoria { return Autoria{Identidade: b.Autoria, Sessao: "ses
 
 func claimDe(tentativa, acao string, b Bot, agora time.Time) DadosClaim {
 	return DadosClaim{Tentativa: tentativa, Acao: acao, Bot: b.ID, Autor: autorDe(b), Agora: agora,
-		DuracaoSeg: 300, CapacidadeGlobal: 4}
+		DuracaoSeg: 300, CapacidadeGlobal: 1}
 }
 
 func evidenciaDe(acao, head string, em time.Time) Evidencia {
@@ -288,7 +288,10 @@ func TestAdmissao(t *testing.T) {
 		global := claimDe("t3", "c", outro, agoraTeste)
 		global.CapacidadeGlobal = 1
 		recusar(t, l, "capacidade global", CmdTentativaClaim, global, ErrAdmissao)
-		exigir(t, l, CmdTentativaClaim, claimDe("t3", "c", outro, agoraTeste))
+		e := estadoDe(t, l)
+		exigir(t, l, CmdPoliticaDefinir, DadosPoliticaDefinir{CapacidadeGlobal: 2, Revisao: e.Politica.Revisao, Humano: "gengar", Agora: agoraTeste})
+		global.CapacidadeGlobal = 2
+		exigir(t, l, CmdTentativaClaim, global)
 	})
 
 	t.Run("revisão independente", func(t *testing.T) {
@@ -727,12 +730,17 @@ func TestEfeitoRelogioAvanca(t *testing.T) {
 		l, _ := abrirTemp(t)
 		dev := botPronto(t, l, botTeste("dev", ""))
 		outro := botPronto(t, l, botTeste("outro", ""))
+		exigir(t, l, CmdPoliticaDefinir, DadosPoliticaDefinir{CapacidadeGlobal: 2, Humano: "gengar", Agora: agoraTeste})
 		salvarAcao(t, l, acaoNossa("a", "dev"))
 		salvarAcao(t, l, acaoNossa("b", "outro"))
-		exigir(t, l, CmdTentativaClaim, claimDe("t1", "a", dev, agoraTeste))
+		primeiro := claimDe("t1", "a", dev, agoraTeste)
+		primeiro.CapacidadeGlobal = 2
+		exigir(t, l, CmdTentativaClaim, primeiro)
 		ad := &adapterFalso{caps: capsProntas(), iniciar: confirmaInicio}
 		ad.aoIniciar = func(PedidoExecucao) {
-			exigir(t, l, CmdTentativaClaim, claimDe("tb", "b", outro, agoraTeste.Add(time.Minute)))
+			segundo := claimDe("tb", "b", outro, agoraTeste.Add(time.Minute))
+			segundo.CapacidadeGlobal = 2
+			exigir(t, l, CmdTentativaClaim, segundo)
 		}
 		res, err := Despachar(ctxTeste, l, ad, pedidoDe("d1", "t1", "efeito-1", 1, dev, agoraTeste))
 		if err != nil || res.Estado != EfeitoConfirmado || !res.Iniciou {

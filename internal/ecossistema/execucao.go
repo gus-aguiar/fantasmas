@@ -298,6 +298,8 @@ func tentativaClaim(e *Estado, c Comando) (any, error) {
 		return nil, fmt.Errorf("%w: %s", ErrAdmissao, fmt.Sprintf(formato, args...))
 	}
 	switch {
+	case d.CapacidadeGlobal != e.Politica.CapacidadeGlobal:
+		return recusa("teto informado difere da política global persistida %d", e.Politica.CapacidadeGlobal)
 	case !b.Habilitado:
 		return recusa("bot %s está desabilitado", b.ID)
 	case d.Autor.Identidade != b.Autoria:

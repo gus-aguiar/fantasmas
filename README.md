@@ -92,6 +92,50 @@ As teclas que mais importam estão abaixo. A lista completa abre com `?`.
 4. A TUI só mostra o que *seria* lançado. Para lançar de verdade, rode na raiz do workspace:
    `DDB_TICK=on python3 scripts/delegate/ddb.py tick --executar`
 
+## Ecossistema local (MVP opt-in)
+
+O comando separado `ecossistema` opera o núcleo Go. Ele não importa a fila ddb, não liga cron e não instala bots. O painel HTTP é **somente leitura**; nenhuma abertura de tela dispara execução. Os fluxos antigos acima continuam separados.
+
+```bash
+GOTOOLCHAIN=local go build -o bin/ecossistema ./cmd/ecossistema
+# Demo sintética, sem banco ou agente:
+bin/ecossistema --demo projecao
+bin/ecossistema --demo --endereco 127.0.0.1:7482 servir
+# Banco novo numa pasta privada (0700; arquivo 0600):
+bin/ecossistema --banco ./dados-privados/estado.db --autor pessoa-exemplo --confirmar init
+```
+
+Não coloque o banco no git. `init` é o único comando que cria o arquivo. Versões antigas são recusadas sem migração automática. O limite inicial é uma tentativa viva global; `politica.definir` altera esse teto por decisão humana versionada, nunca por um número arbitrário em cada claim.
+
+Flags vêm **antes** do subcomando. Uma mutação exige `--autor` e `--confirmar`; o autor do JSON tem que ser igual ao da flag. Exemplo inteiramente sintético:
+
+```bash
+printf '%s\n' '{"id":"acao-exemplo-1","autor":"pessoa-exemplo","revisao":0,"tipo":"acao.salvar","dados":{"id":"acao-exemplo","resumo":"Conferir resultado fictício","ator":"humano"}}' | bin/ecossistema --banco ./dados-privados/estado.db --autor pessoa-exemplo --confirmar comando
+bin/ecossistema --banco ./dados-privados/estado.db projecao
+bin/ecossistema --banco ./dados-privados/estado.db next
+```
+
+`revisao` é a revisão global esperada; entidades levam também a própria revisão nos dados quando aplicável. Repetir o mesmo envelope devolve o recibo original, mesmo depois de avançar a loja. Mudar conteúdo/autor/revisão usando o mesmo ID é conflito. Entrada limitada a 1 MiB e um único objeto JSON. Nos comandos com `agora`, a CLI usa o relógio do host na primeira aplicação; o recibo conserva o envelope original, portanto o replay não muda com a passagem do tempo. Datas históricas da evidência não são rejuvenescidas.
+
+Decisões (`gate.decidir`, `perfil.aprovar`, `caso.agrupar`, `caso.encerrar`, `politica.definir`) exigem ainda `--ateste-humano pessoa-exemplo`, igual a `autor` e a `dados.humano`. Isso é **ateste auditável, não login/autenticação**; não oferece isolamento contra outro processo com acesso local ao mesmo usuário/banco.
+
+Para aumentar o teto depois do exemplo acima (revisão global 1 e política 0):
+
+```bash
+printf '%s\n' '{"id":"politica-exemplo-1","autor":"pessoa-exemplo","revisao":1,"tipo":"politica.definir","dados":{"capacidade_global":2,"revisao":0,"humano":"pessoa-exemplo"}}' | bin/ecossistema --banco ./dados-privados/estado.db --autor pessoa-exemplo --ateste-humano pessoa-exemplo --confirmar comando
+```
+
+### Leitura, painel e execução
+
+- `projecao`: JSON único com revisão, datas, fontes e estados calculados. Banco ausente aparece como fonte ausente, sem criar arquivo.
+- `--bot bot-exemplo next`, com `--missao` opcional: só escolhe e explica, não faz claim nem spawn. Sem bot, seleciona atenção humana.
+- `servir`: `/` com filtros e detalhe, `/api/projecao` e `/api/item?id=tipo:id`. Somente GET/HEAD e loopback (`127.0.0.1`, `localhost`, `[::1]`); sem CORS, comandos HTTP ou dependências externas.
+- `perfil-conferir`: lê um `PedidoPerfil` JSON de stdin e chama `AplicarPerfil`; `despachar` lê `PedidoDespacho` e exige `--habilitar-herdr --confirmar`; `reconciliar` consulta o adapter por chave e nunca inicia. Todos exigem autor explícito e banco existente. A CLI injeta o relógio do host antes e depois das consultas.
+- **Limite atual:** o Herdr não expõe perfil aplicado e não há verificador concreto instalado por esta entrega. Sem ele, a conferência/despacho ficam bloqueados. A CLI não aceita JSON que finja selo aplicado e não ecoa o declarado como prova. Testes do ciclo usam adapter falso explícito; não são prova de agente real rodando.
+- Uma execução incerta permanece em reconciliação; o comando de domínio `efeito.reconciliar` permite registrar prova manual de encerramento definitivo. Ausência de aba ou lease vencido não são prova suficiente. Veja os campos e limites em [EXECUCAO.md](docs/ecossistema/EXECUCAO.md).
+
+Contratos de tickets, casos, entregas, gates, propostas e lições: [DOMINIO.md](docs/ecossistema/DOMINIO.md). Rotinas continuam desabilitadas; merge e produção não são ações deste comando.
+
 ## Contribuir
 
 - Leia o [AGENTS.md](AGENTS.md): ele tem a arquitetura, as convenções e as armadilhas.

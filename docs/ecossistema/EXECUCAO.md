@@ -57,9 +57,10 @@ Limites do Herdr, por desenho:
 
 ## Schema
 
-O arquivo está na versão 3 (a 2 trouxe efeitos, entregas técnicas, fence e relógio; a 3, tickets, casos, entregas de negócio, propostas de perfil, rotinas e alertas). Não há migração automática: arquivo de outra versão é recusado com `ErrSchema`, sem ser alterado, ao ler e ao abrir.
+O arquivo está na versão 4 (a 2 trouxe efeitos, entregas técnicas, fence e relógio; a 3, tickets, casos, entregas de negócio, propostas de perfil, rotinas e alertas; a 4, a política global persistida). Não há migração automática: arquivo de outra versão é recusado com `ErrSchema`, sem ser alterado, ao ler e ao abrir.
 
 ## Limites que continuam
 
 - Conferência do conteúdo da evidência e da prova de encerramento: rank e prova são declarados por quem comanda. Os gates e os critérios (ver [DOMINIO.md](DOMINIO.md)) recusam relato e escopo errado, mas não abrem a referência para conferir.
-- A capacidade global continua sendo um campo explícito de cada `tentativa.claim`; não há política global persistida.
+- A capacidade global é persistida (padrão 1). `politica.definir` exige pessoa e revisão da política; o teto informado em `tentativa.claim` deve ser igual ao da loja e não autoriza aumentá-lo.
+- A CLI usa o relógio do host por `ExecutarAgora` na primeira aplicação, sem alterar o envelope idempotente guardado no recibo. As APIs puras continuam com relógio explícito para testes; isso não é relógio confiável contra edição direta do banco.

@@ -3,6 +3,13 @@
 O que mudou no `gengar` (TUI fantasmas) e no fluxo de missões e sidequests do workspace. A versão mais nova fica no topo.
 Cada entrada diz o que muda para quem usa; os detalhes técnicos ficam no histórico do git.
 
+## 2026-11-30 · Ecossistema: CLI e painel local
+
+**Novo**
+- **Comando separado `ecossistema`** para inicializar uma loja privada, enviar comandos com autor/versão/confirmação, consultar a próxima ação e ler a projeção. A leitura não cria banco nem dispara agente; o replay preserva o recibo mesmo com o relógio do host atualizado.
+- **Painel web local, somente leitura**, com revisão e data das fontes, filtros e detalhes de casos, entregas, ações e bots. HTTP não aceita comandos, não expõe o banco e só escuta em loopback. Demonstração inteiramente sintética disponível com `--demo`.
+- **Capacidade global persistida**, inicialmente uma tentativa viva. Alteração exige decisão humana versionada; cada claim não escolhe seu próprio teto. Schema 4 sem migração automática. Despacho Herdr continua bloqueado sem verificador concreto de perfil, e o painel não ativa cron ou modelos.
+
 ## 2026-11-30 · Ecossistema: casos, gates e qualidade dos bots (núcleo)
 
 **Novo**
