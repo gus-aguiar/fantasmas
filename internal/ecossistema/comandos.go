@@ -1,0 +1,249 @@
+package ecossistema
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"reflect"
+)
+
+// manipulador aplica um comando ao estado já carregado dentro da transação e
+// devolve o Resultado do recibo. Pode alterar o estado recebido: em erro a
+// transação é desfeita e o estado descartado.
+type manipulador func(e *Estado, c Comando) (any, error)
+
+// manipuladores é o roteador único de comandos. Comando novo entra aqui.
+var manipuladores = map[string]manipulador{
+	CmdBotSalvar:  botSalvar,
+	CmdAcaoSalvar: acaoSalvar,
+}
+
+// conferirComando valida a forma do comando antes de tocar no banco e devolve
+// os dados em JSON compacto, que é o que se compara num replay.
+func conferirComando(c Comando) (string, error) {
+	switch {
+	case c.ID == "":
+		return "", invalido("comando sem ID")
+	case c.Autor == "":
+		return "", invalido("comando %s sem autor", c.ID)
+	case c.Revisao < 0:
+		return "", invalido("comando %s com revisão esperada negativa", c.ID)
+	case manipuladores[c.Tipo] == nil:
+		return "", invalido("tipo de comando %q desconhecido", c.Tipo)
+	case len(bytes.TrimSpace(c.Dados)) == 0:
+		return "", invalido("comando %s sem dados", c.ID)
+	}
+	var compacto bytes.Buffer
+	if err := json.Compact(&compacto, c.Dados); err != nil {
+		return "", invalido("dados do comando %s não são JSON: %v", c.ID, err)
+	}
+	return compacto.String(), nil
+}
+
+// aplicar roteia o comando, sobe a revisão global e revalida o estado inteiro.
+func aplicar(e *Estado, c Comando) (json.RawMessage, error) {
+	resultado, err := manipuladores[c.Tipo](e, c)
+	if err != nil {
+		return nil, err
+	}
+	e.Revisao++
+	if err := validarEstado(*e); err != nil {
+		return nil, err
+	}
+	bruto, err := json.Marshal(resultado)
+	if err != nil {
+		return nil, fmt.Errorf("ecossistema: resultado de %s: %w", c.Tipo, err)
+	}
+	return bruto, nil
+}
+
+// botSalvar cria ou edita um bot. O campo revisao dos dados é a revisão própria
+// esperada (0 ao criar). O perfil aplicado não muda por aqui.
+func botSalvar(e *Estado, c Comando) (any, error) {
+	var b Bot
+	if err := decodificar(c.Dados, &b); err != nil {
+		return nil, err
+	}
+	if b.ID == "" {
+		return nil, invalido("bot sem ID")
+	}
+	atual, existe := e.Bots[b.ID]
+	if b.Revisao != atual.Revisao {
+		return nil, fmt.Errorf("%w: bot %s está na revisão %d, esperada %d", ErrRevisao, b.ID, atual.Revisao, b.Revisao)
+	}
+	if b.PerfilAplicado != nil && !reflect.DeepEqual(b.PerfilAplicado, atual.PerfilAplicado) {
+		return nil, invalido("bot %s: perfil aplicado só muda com prova conferida no runtime, não por salvar", b.ID)
+	}
+	if existe && b.PerfilDeclarado.Versao < atual.PerfilDeclarado.Versao {
+		return nil, invalido("bot %s: versão do perfil declarado regrediu de %d para %d",
+			b.ID, atual.PerfilDeclarado.Versao, b.PerfilDeclarado.Versao)
+	}
+	b.PerfilAplicado = atual.PerfilAplicado
+	b.Revisao = atual.Revisao + 1
+	e.Bots[b.ID] = b
+	return ResultadoSalvar{Tipo: "bot", ID: b.ID, Revisao: b.Revisao}, nil
+}
+
+// acaoSalvar cria ou edita uma ação. Salvar só cria ação aberta e só leva de
+// aberta a cancelada: reivindicar e concluir são de outros comandos. Ação
+// concluída ou cancelada não é mais editada.
+func acaoSalvar(e *Estado, c Comando) (any, error) {
+	var a Acao
+	if err := decodificar(c.Dados, &a); err != nil {
+		return nil, err
+	}
+	if a.ID == "" {
+		return nil, invalido("ação sem ID")
+	}
+	atual, existe := e.Acoes[a.ID]
+	if a.Revisao != atual.Revisao {
+		return nil, fmt.Errorf("%w: ação %s está na revisão %d, esperada %d", ErrRevisao, a.ID, atual.Revisao, a.Revisao)
+	}
+	if !existe {
+		atual.Estado = AcaoAberta
+	}
+	if a.Estado == "" {
+		a.Estado = atual.Estado
+	}
+	switch {
+	case !existe && a.Estado != AcaoAberta:
+		return nil, invalido("ação %s: salvar só cria ação aberta, não %q", a.ID, a.Estado)
+	case atual.Estado == AcaoConcluida || atual.Estado == AcaoCancelada:
+		return nil, invalido("ação %s está %s e não é mais editada", a.ID, atual.Estado)
+	case a.Estado != atual.Estado && !(atual.Estado == AcaoAberta && a.Estado == AcaoCancelada):
+		return nil, invalido("ação %s: salvar não leva de %q a %q", a.ID, atual.Estado, a.Estado)
+	}
+	a.Revisao = atual.Revisao + 1
+	e.Acoes[a.ID] = a
+	return ResultadoSalvar{Tipo: "acao", ID: a.ID, Revisao: a.Revisao}, nil
+}
+
+// validarEstado confere o snapshot inteiro: campos, referências, ciclos e
+// escopo. Roda depois de cada comando e a cada leitura do banco.
+func validarEstado(e Estado) error {
+	if e.Revisao < 0 {
+		return invalido("revisão global negativa")
+	}
+	for id, b := range e.Bots {
+		switch {
+		case id == "" || b.ID != id:
+			return invalido("bot %q guardado sob a chave %q", b.ID, id)
+		case b.Papel == "":
+			return invalido("bot %s sem papel", id)
+		case b.Autoria == "":
+			return invalido("bot %s sem identidade de autoria", id)
+		case b.Capacidade < 0 || (b.Habilitado && b.Capacidade < 1):
+			return invalido("bot %s: capacidade %d não serve (habilitado exige pelo menos 1)", id, b.Capacidade)
+		case b.PerfilDeclarado.Versao < 1:
+			return invalido("bot %s: perfil declarado sem versão", id)
+		case b.PerfilAplicado != nil && b.PerfilAplicado.Versao < 1:
+			return invalido("bot %s: prova de perfil sem versão", id)
+		case b.Revisao < 1:
+			return invalido("bot %s sem revisão própria", id)
+		}
+	}
+	for id, a := range e.Acoes {
+		if err := validarAcao(e, id, a); err != nil {
+			return err
+		}
+	}
+	for id, t := range e.Tentativas {
+		_, temAcao := e.Acoes[t.Acao]
+		_, temBot := e.Bots[t.Bot]
+		switch {
+		case id == "" || t.ID != id:
+			return invalido("tentativa %q guardada sob a chave %q", t.ID, id)
+		case !temAcao:
+			return invalido("tentativa %s aponta para ação desconhecida %q", id, t.Acao)
+		case !temBot:
+			return invalido("tentativa %s aponta para bot desconhecido %q", id, t.Bot)
+		case t.Estado != TentativaAtiva && t.Estado != TentativaEncerrada && t.Estado != TentativaAbandonada:
+			return invalido("tentativa %s com estado %q desconhecido", id, t.Estado)
+		}
+	}
+	return nil
+}
+
+// validarAcao confere uma ação contra o resto do estado.
+func validarAcao(e Estado, id string, a Acao) error {
+	switch {
+	case id == "" || a.ID != id:
+		return invalido("ação %q guardada sob a chave %q", a.ID, id)
+	case a.Resumo == "":
+		return invalido("ação %s sem resumo", id)
+	case a.Revisao < 1:
+		return invalido("ação %s sem revisão própria", id)
+	}
+	switch a.Ator {
+	case AtorNosso, AtorHM, AtorOrgao, AtorCliente, AtorHumano:
+	default:
+		return invalido("ação %s com ator %q desconhecido", id, a.Ator)
+	}
+	switch a.Estado {
+	case AcaoAberta, AcaoReivindicada, AcaoConcluida, AcaoCancelada:
+	default:
+		return invalido("ação %s com estado %q desconhecido", id, a.Estado)
+	}
+	if a.Bot != "" {
+		b, ok := e.Bots[a.Bot]
+		switch {
+		case !ok:
+			return invalido("ação %s aponta para bot desconhecido %q", id, a.Bot)
+		case a.Ator != AtorNosso:
+			return invalido("ação %s: bot executor só existe quando o ator é %q, não %q", id, AtorNosso, a.Ator)
+		case b.Missao != "" && b.Missao != a.Missao && (a.Estado == AcaoAberta || a.Estado == AcaoReivindicada):
+			return invalido("ação %s da missão %q está fora do escopo do bot %s (missão %q)", id, a.Missao, a.Bot, b.Missao)
+		}
+	}
+	if a.Condicao != nil {
+		p := a.Condicao.Prova
+		switch {
+		case a.Condicao.Descricao == "":
+			return invalido("ação %s: condição sem descrição", id)
+		case p != nil && (p.Referencia == "" || p.Autor == "" || p.Em.IsZero()):
+			return invalido("ação %s: prova da condição exige referência, autor e data", id)
+		}
+	}
+	if a.Pai != "" {
+		if _, ok := e.Acoes[a.Pai]; !ok {
+			return invalido("ação %s aponta para pai desconhecido %q", id, a.Pai)
+		}
+		if a.Pai == id || emCicloDePai(e.Acoes, id) {
+			return invalido("ação %s: ciclo na cadeia de pais", id)
+		}
+	}
+	vistas := map[string]bool{}
+	for _, d := range a.Dependencias {
+		if _, ok := e.Acoes[d]; !ok {
+			return invalido("ação %s depende de ação desconhecida %q", id, d)
+		}
+		if vistas[d] {
+			return invalido("ação %s repete a dependência %q", id, d)
+		}
+		vistas[d] = true
+	}
+	if emCicloDeDependencia(e.Acoes, id) {
+		return invalido("ação %s: %s", id, MotivoCiclo)
+	}
+	return nil
+}
+
+// decodificar lê os dados de um comando para o tipo concreto, recusando campo
+// desconhecido e sobra depois do valor.
+func decodificar(dados json.RawMessage, destino any) error {
+	d := json.NewDecoder(bytes.NewReader(dados))
+	d.DisallowUnknownFields()
+	if err := d.Decode(destino); err != nil {
+		return invalido("dados do comando: %v", err)
+	}
+	if _, err := d.Token(); err != io.EOF {
+		return invalido("dados do comando com sobra depois do JSON")
+	}
+	return nil
+}
+
+// invalido monta um erro que casa com ErrInvalido.
+func invalido(formato string, args ...any) error {
+	return fmt.Errorf("%w: %s", ErrInvalido, fmt.Sprintf(formato, args...))
+}
