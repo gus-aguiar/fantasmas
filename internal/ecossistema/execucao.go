@@ -760,10 +760,14 @@ func Despachar(ctx context.Context, l *Loja, ad Adapter, p PedidoDespacho) (Resu
 	if err != nil {
 		return ResultadoDespacho{}, bloqueado("perfil do bot %s não foi observado no runtime: %w", b.ID, err)
 	}
-	switch errObs := validarObservacao(obs, p.Agora); {
+	// A observação foi feita depois do pedido: a idade dela e a validade da
+	// prova guardada são medidas na hora lida depois da consulta, não na do
+	// pedido. Sem relógio injetado, só existe a hora do pedido.
+	aposConsulta := horaDe(p.Agora, p.Relogio)
+	switch errObs := validarObservacao(obs, aposConsulta); {
 	case errObs != nil:
 		return ResultadoDespacho{}, bloqueado("observação do perfil do bot %s não serve: %w", b.ID, errObs)
-	case !perfilConforme(b, p.Agora):
+	case !perfilConforme(b, aposConsulta):
 		return ResultadoDespacho{}, bloqueado("bot %s sem perfil conferido, conforme ao declarado e dentro da validade", b.ID)
 	case obs.Versao != b.PerfilDeclarado.Versao || obs.Hash != HashPerfil(b.PerfilDeclarado):
 		return ResultadoDespacho{}, bloqueado("perfil do bot %s no runtime (versão %d, %s) difere do declarado; confira o perfil de novo para registrar a divergência",

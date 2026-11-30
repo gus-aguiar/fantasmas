@@ -995,3 +995,41 @@ func TestEfeitoConfirmadoSeguraAcao(t *testing.T) {
 		t.Fatalf("novo início depois do encerramento = %+v, %v (inícios %d)", res, err, ad.inicios())
 	}
 }
+
+// TestAdmissaoObservacaoDepoisDoPedido (N1): o verificador carimba a hora em
+// que observou, que é posterior à do pedido. Com o relógio injetado, a idade da
+// observação é medida depois da consulta; observação realmente futura bloqueia.
+func TestAdmissaoObservacaoDepoisDoPedido(t *testing.T) {
+	l, _ := abrirTemp(t)
+	dev := botPronto(t, l, botTeste("dev", ""))
+	salvarAcao(t, l, acaoNossa("a", "dev"))
+	exigir(t, l, CmdTentativaClaim, claimDe("t1", "a", dev, agoraTeste))
+
+	observou := agoraTeste.Add(2 * time.Second)
+	relogio := func() time.Time { return agoraTeste.Add(3 * time.Second) }
+	ad := &adapterFalso{caps: capsProntas(), iniciar: confirmaInicio}
+	bloqueia := func(nome string, p PedidoDespacho) {
+		t.Helper()
+		_, err := Despachar(ctxTeste, l, ad, p)
+		if !errors.Is(err, ErrBloqueado) || ad.inicios() != 0 || len(estadoDe(t, l).Efeitos) != 0 {
+			t.Fatalf("%s: erro = %v, inícios %d; quer bloqueio sem efeito", nome, err, ad.inicios())
+		}
+	}
+
+	// Realmente futura: depois até do relógio lido após a consulta.
+	ad.quando = agoraTeste.Add(time.Hour)
+	futuro := pedidoDe("d0", "t1", "efeito-1", 1, dev, agoraTeste)
+	futuro.Relogio = relogio
+	bloqueia("observação futura", futuro)
+
+	// Sem relógio injetado só existe a hora do pedido: posterior a ela é futura.
+	ad.quando = observou
+	bloqueia("sem relógio injetado", pedidoDe("d0", "t1", "efeito-1", 1, dev, agoraTeste))
+
+	p := pedidoDe("d1", "t1", "efeito-1", 1, dev, agoraTeste)
+	p.Relogio = relogio
+	res, err := Despachar(ctxTeste, l, ad, p)
+	if err != nil || res.Estado != EfeitoConfirmado || !res.Iniciou || ad.inicios() != 1 {
+		t.Fatalf("observação feita depois do pedido = %+v, %v (inícios %d)", res, err, ad.inicios())
+	}
+}

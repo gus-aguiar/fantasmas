@@ -41,7 +41,7 @@ Todos levam o relógio explícito (`agora`) nos dados; relógio anterior ao maio
 
 ## Despacho e adapter
 
-`Despachar(ctx, loja, adapter, pedido)` exige `habilitar` e `confirmar` no pedido; sem os dois, o adapter nem é consultado. Antes de gravar a intenção, confere fence, capacidades e versão **observadas** agora, a prova de perfil guardada (conferida e válida) e o perfil **observado** de novo no runtime, com fonte, data e idade de até 5 min. Qualquer falta devolve `ErrBloqueado` sem efeito.
+`Despachar(ctx, loja, adapter, pedido)` exige `habilitar` e `confirmar` no pedido; sem os dois, o adapter nem é consultado. Antes de gravar a intenção, confere fence, capacidades e versão **observadas** agora, a prova de perfil guardada (conferida e válida) e o perfil **observado** de novo no runtime, com fonte, data e idade de até 5 min. A idade é medida na hora lida depois da consulta (`Relogio` do pedido): o verificador pode carimbar a hora real em que observou. Sem `Relogio` injetado só existe a hora do pedido, e uma observação posterior a ela conta como futura. Qualquer falta devolve `ErrBloqueado` sem efeito.
 
 Depois da chamada ao adapter, o resultado é gravado sobre o estado relido, com hora nunca anterior ao relógio da loja (`Relogio` do pedido, injetável; vazio usa `agora`). Outro comando gravado durante a chamada não faz o resultado se perder. Se o lease venceu durante a chamada, o resultado com prova entra por reconciliação, sem estender o lease; sem prova, o efeito segue pendente.
 
