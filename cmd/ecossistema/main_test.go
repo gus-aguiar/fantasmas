@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fantasmas/internal/ecossistema"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -93,7 +94,52 @@ func TestCLIHostClockEAteste(t *testing.T) {
 	if rc != 0 {
 		t.Fatal(er.String())
 	}
-	if rc, _, _ := chamar(t, banco, strings.Replace(cmd, `"id":"p"`, `"id":"p2"`, 1), "--autor", "pessoa", "--confirmar", "comando"); rc == 0 {
-		t.Fatal("humano sem ateste")
+	// Revisão certa (1): a recusa só pode vir da guarda do ateste humano.
+	p2 := strings.Replace(strings.Replace(cmd, `"id":"p"`, `"id":"p2"`, 1), `"revisao":0,"tipo"`, `"revisao":1,"tipo"`, 1)
+	p2 = strings.Replace(p2, `"capacidade_global":2,"revisao":0`, `"capacidade_global":3,"revisao":1`, 1)
+	rc, _, er2 := chamar(t, banco, p2, "--autor", "pessoa", "--confirmar", "comando")
+	if rc == 0 || !strings.Contains(er2, "ateste-humano") {
+		t.Fatalf("humano sem ateste: rc %d, stderr %q", rc, er2)
+	}
+	if e, err := ecossistema.Ler(context.Background(), banco); err != nil || e.Politica.CapacidadeGlobal != 2 {
+		t.Fatalf("recusa mudou a política: %+v %v", e.Politica, err)
+	}
+	// O mesmo comando, com o ateste, entra: a recusa anterior era da guarda.
+	if rc, _, e := chamar(t, banco, p2, args...); rc != 0 {
+		t.Fatal(e)
+	}
+}
+
+// TestCLIGuardasDoAteste: cada ramo da guarda recusa pela própria guarda, com o
+// banco íntegro e a revisão certa, e nada é gravado.
+func TestCLIGuardasDoAteste(t *testing.T) {
+	banco := filepath.Join(t.TempDir(), "p", "b.db")
+	chamar(t, banco, "", "--autor", "pessoa", "--confirmar", "init")
+	politica := `{"id":"%s","autor":"pessoa","revisao":0,"tipo":"politica.definir","dados":{"capacidade_global":2,"revisao":0,"humano":"%s"}}`
+	cru := `{"id":"cru","autor":"pessoa","revisao":0,"tipo":"perfil.aplicar","dados":{"bot":"dev","revisao":0}}`
+	reconciliar := `{"id":"rec","autor":"pessoa","revisao":0,"tipo":"efeito.reconciliar","dados":{"efeito":"e1","resultado":"falhou","prova":{"referencia":"r","fonte":"f","em":"2030-01-02T12:00:00Z"},"encerramento":{"referencia":"r","fonte":"f","em":"2030-01-02T12:00:00Z"},"humano":"pessoa"}}`
+	casos := []struct {
+		nome, entrada, quer string
+		args                []string
+	}{
+		{"ateste diferente do autor", strings.Replace(politica, "%s", "g1", 1), "ateste humano deve ser igual",
+			[]string{"--autor", "pessoa", "--ateste-humano", "outra", "--confirmar", "comando"}},
+		{"dados.humano diferente do ateste", "", "decisão exige",
+			[]string{"--autor", "pessoa", "--ateste-humano", "pessoa", "--confirmar", "comando"}},
+		{"perfil.aplicar cru", cru, "perfil-conferir",
+			[]string{"--autor", "pessoa", "--confirmar", "comando"}},
+		{"encerramento de efeito sem ateste", reconciliar, "decisão exige",
+			[]string{"--autor", "pessoa", "--confirmar", "comando"}},
+	}
+	casos[0].entrada = fmt.Sprintf(politica, "g1", "pessoa")
+	casos[1].entrada = fmt.Sprintf(politica, "g2", "outra")
+	for _, c := range casos {
+		rc, _, er := chamar(t, banco, c.entrada, c.args...)
+		if rc == 0 || !strings.Contains(er, c.quer) {
+			t.Errorf("%s: rc %d, stderr %q, quer conter %q", c.nome, rc, er, c.quer)
+		}
+		if e, err := ecossistema.Ler(context.Background(), banco); err != nil || e.Revisao != 0 {
+			t.Errorf("%s: recusa mudou o banco: revisão %d %v", c.nome, e.Revisao, err)
+		}
 	}
 }

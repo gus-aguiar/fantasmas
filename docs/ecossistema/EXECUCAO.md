@@ -37,7 +37,7 @@ Todos levam o relógio explícito (`agora`) nos dados; relógio anterior ao maio
 
 - **Chamada em voo.** Efeito `preparado` com a tentativa ainda dentro do lease não é reconciliado por ninguém: a chamada de início pode não ter chegado ainda, e só quem chamou grava o resultado.
 - **`falhou` exige encerramento.** É preciso prova (`encerramento`: referência, fonte, data) de que a chave acabou de vez e não pode mais iniciar. "Não achei a execução" não é encerramento, e lease vencido também não.
-- **`confirmado` mantém a ação presa.** Há algo rodando lá fora que perdeu o fence. A ação só volta a aberta quando o encerramento dessa execução é registrado (pelo adapter, se ele provar, ou por ateste de quem conferiu). Só então cabem novo claim e novo despacho.
+- **`confirmado` mantém a ação presa.** Há algo rodando lá fora que perdeu o fence. A ação só volta a aberta quando o encerramento dessa execução é registrado (pelo adapter, se ele provar, ou por decisão de uma pessoa: `efeito.reconciliar` com `encerramento` exige o campo `humano`, igual ao autor do comando e que não seja identidade de bot, para o executor não liberar a própria ação). Só então cabem novo claim e novo despacho.
 
 ## Despacho e adapter
 
@@ -53,7 +53,7 @@ Limites do Herdr, por desenho:
 
 - Não expõe o perfil do runtime. Sem um `VerificadorPerfil` externo configurado, não há prova de perfil: nem claim nem despacho.
 - Criar a aba e enviar o comando são duas chamadas sem ID idempotente. "Confirmado" significa que o Herdr aceitou o envio ao pane, não que o agente rodou.
-- A consulta por rótulo nunca confirma, descarta nem prova encerramento. No Herdr, efeito incerto e ação presa por início confirmado só se resolvem por `efeito.reconciliar` com a prova de quem conferiu.
+- A consulta por rótulo nunca confirma, descarta nem prova encerramento. No Herdr, efeito incerto e ação presa por início confirmado só se resolvem por `efeito.reconciliar` com a prova e a decisão de uma pessoa (`humano`).
 
 ## Schema
 

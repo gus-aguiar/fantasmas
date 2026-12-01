@@ -495,6 +495,8 @@ type DadosEfeitoReconciliar struct {
 	Prova        *ProvaEfeito `json:"prova,omitempty"`
 	Encerramento *ProvaEfeito `json:"encerramento,omitempty"`
 	Detalhe      string       `json:"detalhe,omitempty"`
+	// Humano é a pessoa que atesta o encerramento informado à mão.
+	Humano string `json:"humano,omitempty"`
 }
 
 // ResultadoTentativa é o Resultado dos comandos de tentativa.

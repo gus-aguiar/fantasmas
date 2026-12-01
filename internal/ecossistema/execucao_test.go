@@ -940,7 +940,7 @@ func TestEfeitoEmVoo(t *testing.T) {
 	recusar(t, l2, "encerramento sem fonte", CmdEfeitoReconciliar, DadosEfeitoReconciliar{Efeito: "efeito-1", Agora: vencido,
 		Resultado: EfeitoFalhou, Prova: provaTeste("r", vencido), Encerramento: &ProvaEfeito{Referencia: "r", Em: vencido}}, ErrInvalido)
 	exigir(t, l2, CmdEfeitoReconciliar, DadosEfeitoReconciliar{Efeito: "efeito-1", Agora: vencido, Resultado: EfeitoFalhou,
-		Prova: provaTeste("r", vencido), Encerramento: provaTeste("cancelamento-sintetico", vencido)})
+		Prova: provaTeste("r", vencido), Encerramento: provaTeste("cancelamento-sintetico", vencido), Humano: "gengar"})
 	if e := estadoDe(t, l2); e.Acoes["a"].Estado != AcaoAberta || e.Tentativas["t1"].Estado != TentativaAbandonada {
 		t.Fatalf("encerramento provado não liberou: %s / %s", e.Acoes["a"].Estado, e.Tentativas["t1"].Estado)
 	}

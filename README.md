@@ -117,7 +117,7 @@ bin/ecossistema --banco ./dados-privados/estado.db next
 
 `revisao` é a revisão global esperada; entidades levam também a própria revisão nos dados quando aplicável. Repetir o mesmo envelope devolve o recibo original, mesmo depois de avançar a loja. Mudar conteúdo/autor/revisão usando o mesmo ID é conflito. Entrada limitada a 1 MiB e um único objeto JSON. Nos comandos com `agora`, a CLI usa o relógio do host na primeira aplicação; o recibo conserva o envelope original, portanto o replay não muda com a passagem do tempo. Datas históricas da evidência não são rejuvenescidas.
 
-Decisões (`gate.decidir`, `perfil.aprovar`, `caso.agrupar`, `caso.encerrar`, `politica.definir`) exigem ainda `--ateste-humano pessoa-exemplo`, igual a `autor` e a `dados.humano`. Isso é **ateste auditável, não login/autenticação**; não oferece isolamento contra outro processo com acesso local ao mesmo usuário/banco.
+Decisões (`gate.decidir`, `perfil.aprovar`, `caso.agrupar`, `caso.encerrar`, `politica.definir`, `efeito.reconciliar` com `encerramento`) exigem ainda `--ateste-humano pessoa-exemplo`, igual a `autor` e a `dados.humano`. Isso é **ateste auditável, não login/autenticação**; não oferece isolamento contra outro processo com acesso local ao mesmo usuário/banco.
 
 Para aumentar o teto depois do exemplo acima (revisão global 1 e política 0):
 
@@ -132,7 +132,7 @@ printf '%s\n' '{"id":"politica-exemplo-1","autor":"pessoa-exemplo","revisao":1,"
 - `servir`: `/` com filtros e detalhe, `/api/projecao` e `/api/item?id=tipo:id`. Somente GET/HEAD e loopback (`127.0.0.1`, `localhost`, `[::1]`); sem CORS, comandos HTTP ou dependências externas.
 - `perfil-conferir`: lê um `PedidoPerfil` JSON de stdin e chama `AplicarPerfil`; `despachar` lê `PedidoDespacho` e exige `--habilitar-herdr --confirmar`; `reconciliar` consulta o adapter por chave e nunca inicia. Todos exigem autor explícito e banco existente. A CLI injeta o relógio do host antes e depois das consultas.
 - **Limite atual:** o Herdr não expõe perfil aplicado e não há verificador concreto instalado por esta entrega. Sem ele, a conferência/despacho ficam bloqueados. A CLI não aceita JSON que finja selo aplicado e não ecoa o declarado como prova. Testes do ciclo usam adapter falso explícito; não são prova de agente real rodando.
-- Uma execução incerta permanece em reconciliação; o comando de domínio `efeito.reconciliar` permite registrar prova manual de encerramento definitivo. Ausência de aba ou lease vencido não são prova suficiente. Veja os campos e limites em [EXECUCAO.md](docs/ecossistema/EXECUCAO.md).
+- Uma execução incerta permanece em reconciliação; o comando de domínio `efeito.reconciliar` permite registrar prova manual de encerramento definitivo, e isso é decisão de pessoa: exige `--ateste-humano` igual ao autor e a `dados.humano` (um bot não libera a própria ação presa). Ausência de aba ou lease vencido não são prova suficiente. Veja os campos e limites em [EXECUCAO.md](docs/ecossistema/EXECUCAO.md).
 
 Contratos de tickets, casos, entregas, gates, propostas e lições: [DOMINIO.md](docs/ecossistema/DOMINIO.md). Rotinas continuam desabilitadas; merge e produção não são ações deste comando.
 

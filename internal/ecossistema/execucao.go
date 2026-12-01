@@ -565,6 +565,14 @@ func efeitoReconciliar(e *Estado, c Comando) (any, error) {
 	if err := decodificar(c.Dados, &d); err != nil {
 		return nil, err
 	}
+	// O encerramento que libera a ação presa é decisão de uma pessoa: um bot
+	// não libera a própria ação para um segundo início. O que o adapter provou
+	// por consulta (gravação interna conferida) não passa por aqui.
+	if d.Encerramento != nil && !c.conferido {
+		if err := conferirHumano(*e, c, d.Humano); err != nil {
+			return nil, err
+		}
+	}
 	if err := marcarRelogio(e, d.Agora); err != nil {
 		return nil, err
 	}
@@ -831,7 +839,7 @@ func Despachar(ctx context.Context, l *Loja, ad Adapter, p PedidoDespacho) (Resu
 			Encerramento: encerramento, Detalhe: visto.Detalhe}
 		if visto.Resultado == EfeitoConfirmado || (visto.Resultado == EfeitoFalhou && encerramento != nil) {
 			final = visto.Resultado
-			return gravacao{tipo: CmdEfeitoReconciliar, dados: rec}, nil
+			return gravacao{tipo: CmdEfeitoReconciliar, dados: rec, conferido: true}, nil
 		}
 		detalhe = "o lease venceu durante o início e o resultado ficou sem prova; o efeito segue pendente. " + visto.Detalhe
 		return gravacao{}, nil
@@ -898,7 +906,7 @@ func reconciliarEfeito(ctx context.Context, l *Loja, ad Adapter, ef Efeito, coma
 	}
 	err = gravarRelido(ctx, l, comando, autor, base, func(_ Estado, agora time.Time) (gravacao, error) {
 		d.Agora = agora
-		return gravacao{tipo: CmdEfeitoReconciliar, dados: d}, nil
+		return gravacao{tipo: CmdEfeitoReconciliar, dados: d, conferido: true}, nil
 	})
 	if err != nil {
 		saida.Detalhe = "reconciliação não gravada: " + err.Error()

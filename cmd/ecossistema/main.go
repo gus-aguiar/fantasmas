@@ -187,11 +187,14 @@ func rodar(args []string, in io.Reader, out, er io.Writer, d dependencias) int {
 			return falha(errors.New("autor do envelope difere de --autor"))
 		}
 		var dados struct {
-			Humano string `json:"humano"`
+			Humano       string          `json:"humano"`
+			Encerramento json.RawMessage `json:"encerramento"`
 		}
 		_ = json.Unmarshal(entrada.Dados, &dados)
 		humano := map[string]bool{ecossistema.CmdPoliticaDefinir: true, ecossistema.CmdGateDecidir: true, ecossistema.CmdPerfilAprovar: true, ecossistema.CmdCasoEncerrar: true, ecossistema.CmdCasoAgrupar: true}
-		if humano[entrada.Tipo] && (o.humano == "" || dados.Humano != o.humano) {
+		// Encerrar um efeito (libera a ação presa) também é decisão de pessoa.
+		encerra := entrada.Tipo == ecossistema.CmdEfeitoReconciliar && len(dados.Encerramento) > 0 && string(dados.Encerramento) != "null"
+		if (humano[entrada.Tipo] || encerra) && (o.humano == "" || dados.Humano != o.humano) {
 			return falha(errors.New("decisão exige --ateste-humano igual ao autor e ao campo humano"))
 		}
 		// A CLI não registra prova observada por um JSON: esse caminho é o adapter.
