@@ -52,7 +52,7 @@ func TestWorkflowComProva(t *testing.T) {
 	}
 
 	// Entrega de negócio: meta, critérios e HEAD alvo.
-	ent := Entrega{ID: "ent", Titulo: "correção sintética", Meta: "pedido volta a ser aceito", Casos: []string{c1}, Head: "h1",
+	ent := Entrega{ID: "ent", Titulo: "correção sintética", Meta: "pedido volta a ser aceito", Casos: []string{c1}, Head: "h1", Implementacao: "impl",
 		Criterios: []Criterio{
 			{ID: "ci", Descricao: "verificação automática passa", Fato: "ci-verde", Escopo: EscopoHead},
 			{ID: "disp", Descricao: "disponível para a empresa", Fato: "disponivel", Escopo: EscopoAmbiente, Ambiente: "homolog-sintetico"},

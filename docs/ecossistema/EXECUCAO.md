@@ -36,6 +36,7 @@ Todos levam o relógio explícito (`agora`) nos dados; relógio anterior ao maio
 `efeito.reconciliar` (e `Reconciliar`, que consulta o adapter antes) segue três regras:
 
 - **Chamada em voo.** Efeito `preparado` com a tentativa ainda dentro do lease não é reconciliado por ninguém: a chamada de início pode não ter chegado ainda, e só quem chamou grava o resultado.
+- **Data do encerramento.** A prova de encerramento não pode ser anterior à intenção do efeito nem posterior ao relógio do comando: data impossível não libera a ação.
 - **`falhou` exige encerramento.** É preciso prova (`encerramento`: referência, fonte, data) de que a chave acabou de vez e não pode mais iniciar. "Não achei a execução" não é encerramento, e lease vencido também não.
 - **`confirmado` mantém a ação presa.** Há algo rodando lá fora que perdeu o fence. A ação só volta a aberta quando o encerramento dessa execução é registrado (pelo adapter, se ele provar, ou por decisão de uma pessoa: `efeito.reconciliar` com `encerramento` exige o campo `humano`, igual ao autor do comando e que não seja identidade de bot, para o executor não liberar a própria ação). Só então cabem novo claim e novo despacho.
 

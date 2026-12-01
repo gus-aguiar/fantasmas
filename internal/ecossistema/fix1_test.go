@@ -15,7 +15,7 @@ func entregaRevisada(t *testing.T) (*Loja, Bot, Bot) {
 	l, _ := abrirTemp(t)
 	dev := botPronto(t, l, botTeste("dev", ""))
 	revisor := botPronto(t, l, botTeste("revisor", ""))
-	exigir(t, l, CmdEntregaSalvar, Entrega{ID: "ent", Titulo: "correção sintética", Meta: "pedido aceito", Head: "h1",
+	exigir(t, l, CmdEntregaSalvar, Entrega{ID: "ent", Titulo: "correção sintética", Meta: "pedido aceito", Head: "h1", Implementacao: "impl",
 		Criterios: []Criterio{{ID: "ci", Descricao: "verificação passa", Fato: "ci-verde", Escopo: EscopoHead}}})
 	salvarAcao(t, l, Acao{ID: "impl", Resumo: "implementar", Ator: AtorNosso, Bot: "dev", Objetivo: "ent"})
 	salvarAcao(t, l, Acao{ID: "rev", Resumo: "revisar", Ator: AtorNosso, Bot: "revisor", Objetivo: "ent",

@@ -176,12 +176,31 @@ func acaoSalvar(e *Estado, c Comando) (any, error) {
 			return nil, invalido("ação %s: o caso %s está %s e não recebe trabalho novo", a.ID, caso.ID, caso.Estado)
 		}
 	}
+	if a.Objetivo != "" && (!existe || a.Objetivo != atual.Objetivo) {
+		if o, ok := e.Objetivos[a.Objetivo]; ok && !algumCasoAberto(*e, o.Casos) {
+			return nil, invalido("ação %s: a entrega %s só atende casos que não estão abertos e não recebe trabalho novo", a.ID, o.ID)
+		}
+	}
 	if !existe && a.Condicao != nil && a.Condicao.Prova != nil {
 		return nil, invalido("ação %s: a condição nasce sem prova; a prova vem por %s", a.ID, CmdCondicaoComprovar)
 	}
 	a.Revisao = atual.Revisao + 1
 	e.Acoes[a.ID] = a
 	return ResultadoSalvar{Tipo: "acao", ID: a.ID, Revisao: a.Revisao}, nil
+}
+
+// algumCasoAberto diz se a lista de casos de uma entrega tem algum aberto.
+// Entrega sem caso não é filtrada por este critério.
+func algumCasoAberto(e Estado, casos []string) bool {
+	if len(casos) == 0 {
+		return true
+	}
+	for _, id := range casos {
+		if c, ok := e.Casos[id]; ok && c.Estado == CasoAberto {
+			return true
+		}
+	}
+	return false
 }
 
 // conferirEdicaoDeAcao impede que salvar desfaça uma trava: a condição não é

@@ -590,6 +590,10 @@ func efeitoReconciliar(e *Estado, c Comando) (any, error) {
 		return nil, invalido("reconciliação resolve como confirmado ou falhou, não %q", d.Resultado)
 	case d.Encerramento != nil && !provaValida(d.Encerramento):
 		return nil, invalido("encerramento do efeito %s exige referência, fonte e data", ef.ID)
+	case d.Encerramento != nil && d.Encerramento.Em.Before(ef.PreparadoEm):
+		return nil, invalido("encerramento do efeito %s é anterior à intenção (%s): não prova o fim desta execução", ef.ID, ef.PreparadoEm.Format(time.RFC3339))
+	case d.Encerramento != nil && d.Encerramento.Em.After(d.Agora):
+		return nil, invalido("encerramento do efeito %s datado no futuro", ef.ID)
 	case ef.Estado == EfeitoConfirmado && (d.Resultado != EfeitoConfirmado || d.Encerramento == nil):
 		return nil, invalido("efeito %s já está confirmado; só falta o encerramento conferido da execução", ef.ID)
 	case ef.Estado == EfeitoPreparado && t.Estado == TentativaAtiva && !d.Agora.After(t.LeaseAte):
@@ -820,8 +824,11 @@ func Despachar(ctx context.Context, l *Loja, ad Adapter, p PedidoDespacho) (Resu
 	}
 	saida := ResultadoDespacho{Efeito: p.Efeito, Estado: EfeitoPreparado, Detalhe: visto.Detalhe, Iniciou: true}
 	final, detalhe := EfeitoPreparado, visto.Detalhe
+	// pretendido é o resultado que o comando de gravação levaria; só vira o
+	// estado dito ao chamador depois que a gravação de fato aconteceu.
+	pretendido := ""
 	err = gravarRelido(ctx, l, p.Comando+":confirmar", p.Autor, horaDe(p.Agora, p.Relogio), func(e Estado, agora time.Time) (gravacao, error) {
-		final, detalhe = EfeitoPreparado, visto.Detalhe
+		final, detalhe, pretendido = EfeitoPreparado, visto.Detalhe, ""
 		if ef := e.Efeitos[p.Efeito]; ef.Estado != EfeitoPreparado {
 			final = ef.Estado
 			return gravacao{}, fmt.Errorf("o efeito já foi resolvido por outro caminho como %s", ef.Estado)
@@ -829,7 +836,7 @@ func Despachar(ctx context.Context, l *Loja, ad Adapter, p PedidoDespacho) (Resu
 		if conferirFence(e.Tentativas[t.ID], t.Fence, t.Autor, agora) == nil {
 			d := visto
 			d.Agora = agora
-			final = visto.Resultado
+			pretendido = visto.Resultado
 			return gravacao{tipo: CmdEfeitoConfirmar, dados: d}, nil
 		}
 		// O lease venceu (ou a tentativa mudou) durante a chamada: o resultado
@@ -838,12 +845,15 @@ func Despachar(ctx context.Context, l *Loja, ad Adapter, p PedidoDespacho) (Resu
 		rec := DadosEfeitoReconciliar{Efeito: p.Efeito, Agora: agora, Resultado: visto.Resultado, Prova: visto.Prova,
 			Encerramento: encerramento, Detalhe: visto.Detalhe}
 		if visto.Resultado == EfeitoConfirmado || (visto.Resultado == EfeitoFalhou && encerramento != nil) {
-			final = visto.Resultado
+			pretendido = visto.Resultado
 			return gravacao{tipo: CmdEfeitoReconciliar, dados: rec, conferido: true}, nil
 		}
 		detalhe = "o lease venceu durante o início e o resultado ficou sem prova; o efeito segue pendente. " + visto.Detalhe
 		return gravacao{}, nil
 	})
+	if err == nil && pretendido != "" {
+		final = pretendido
+	}
 	saida.Estado, saida.Detalhe = final, detalhe
 	if err != nil {
 		return saida, fmt.Errorf("ecossistema: efeito %s iniciado, resultado não gravado; confira o efeito antes de qualquer novo despacho: %w", p.Efeito, err)

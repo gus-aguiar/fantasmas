@@ -3,6 +3,16 @@
 O que mudou no `gengar` (TUI fantasmas) e no fluxo de missões e sidequests do workspace. A versão mais nova fica no topo.
 Cada entrada diz o que muda para quem usa; os detalhes técnicos ficam no histórico do git.
 
+## 2026-12-01 · Ecossistema: ajustes da revisão final
+
+**Muda**
+- Ação nova não entra mais por uma entrega cujos casos estão todos encerrados ou agrupados.
+- O encerramento que libera uma ação presa precisa ter data coerente: nem antes da intenção do efeito, nem no futuro.
+- O despacho não diz "confirmado" quando a gravação do resultado falhou; o efeito segue preparado e a saída diz isso.
+- Uma entrega passa a declarar qual ação a implementa (`implementacao`), e só o parecer da revisão dessa ação vale para a entrega inteira.
+- Prova de ambiente ou empresa sem HEAD deixa de valer quando o HEAD da entrega muda, e falha sem HEAD derruba a prova do critério de HEAD.
+- `.gitignore` passa a cobrir `*.db`, `*.db-wal`, `*.db-shm` e `dados-privados/`.
+
 ## 2026-12-01 · Ecossistema: o gengar lê a projeção
 
 **Novo**

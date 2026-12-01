@@ -62,7 +62,7 @@ func Demo(agora time.Time) Estado {
 		Proposta: Prova{Referencia: "analise-demo-1", Autor: "bot-atendimento", Em: cedo}, Humano: pessoaDemo,
 		Motivo: "os dois pedidos têm a mesma causa", Agora: cedo})
 	m.cmd("gengar-demo", CmdEntregaSalvar, Entrega{ID: "entrega-demo", Titulo: "Correção fictícia do pedido", Meta: "o pedido volta a ser aceito",
-		Missao: "missao-demo", Casos: []string{c1}, Head: "head-demo-1", Criterios: []Criterio{
+		Missao: "missao-demo", Casos: []string{c1}, Head: "head-demo-1", Implementacao: "implementar", Criterios: []Criterio{
 			{ID: "verificacao", Descricao: "a verificação automática passa", Fato: "verificacao-verde", Escopo: EscopoHead},
 			{ID: "disponivel", Descricao: "a correção está disponível para a empresa", Fato: "disponivel", Escopo: EscopoEmpresa, Empresa: "empresa-exemplo"},
 		}})

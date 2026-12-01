@@ -92,35 +92,42 @@ type Marco struct {
 // Entrega é a entrega de negócio: meta, critérios e HEAD alvo, ligada a casos
 // (N:N). Fica em Estado.Objetivos; Estado.Entregas é o registro técnico por ação.
 type Entrega struct {
-	ID        string        `json:"id"`
-	Titulo    string        `json:"titulo"`
-	Meta      string        `json:"meta"`
-	Missao    string        `json:"missao,omitempty"`
-	Empresa   string        `json:"empresa,omitempty"`
-	Casos     []string      `json:"casos,omitempty"`
-	Head      string        `json:"head"`
-	Criterios []Criterio    `json:"criterios"`
-	Pareceres []Parecer     `json:"pareceres,omitempty"`
-	Gates     []DecisaoGate `json:"gates,omitempty"`
-	Marcos    []Marco       `json:"marcos,omitempty"`
-	Revisao   int64         `json:"revisao"`
+	ID      string   `json:"id"`
+	Titulo  string   `json:"titulo"`
+	Meta    string   `json:"meta"`
+	Missao  string   `json:"missao,omitempty"`
+	Empresa string   `json:"empresa,omitempty"`
+	Casos   []string `json:"casos,omitempty"`
+	Head    string   `json:"head"`
+	// Implementacao é a ação que implementa a entrega: só o parecer de uma
+	// revisão dessa ação vale para a entrega inteira.
+	Implementacao string        `json:"implementacao,omitempty"`
+	Criterios     []Criterio    `json:"criterios"`
+	Pareceres     []Parecer     `json:"pareceres,omitempty"`
+	Gates         []DecisaoGate `json:"gates,omitempty"`
+	Marcos        []Marco       `json:"marcos,omitempty"`
+	Revisao       int64         `json:"revisao"`
 }
 
 // Observacao é uma evidência registrada sobre um critério: resultado, rank,
 // escopo observado (HEAD, ambiente, empresa), onde conferir, quem e quando.
 type Observacao struct {
-	ID           string    `json:"id"`
-	Entrega      string    `json:"entrega"`
-	Criterio     string    `json:"criterio"`
-	Resultado    string    `json:"resultado"`
-	Rank         int       `json:"rank"`
-	Head         string    `json:"head,omitempty"`
-	Ambiente     string    `json:"ambiente,omitempty"`
-	Empresa      string    `json:"empresa,omitempty"`
-	Referencia   string    `json:"referencia"`
-	Autor        string    `json:"autor"`
-	Em           time.Time `json:"em"`
-	RegistradaEm time.Time `json:"registrada_em"`
+	ID        string `json:"id"`
+	Entrega   string `json:"entrega"`
+	Criterio  string `json:"criterio"`
+	Resultado string `json:"resultado"`
+	Rank      int    `json:"rank"`
+	Head      string `json:"head,omitempty"`
+	Ambiente  string `json:"ambiente,omitempty"`
+	Empresa   string `json:"empresa,omitempty"`
+	// HeadDaEntrega é o HEAD da entrega quando a observação foi registrada.
+	// Vale como o HEAD da observação que não informou o próprio: prova de
+	// ambiente ou empresa sem HEAD é do código que a entrega tinha então.
+	HeadDaEntrega string    `json:"head_da_entrega,omitempty"`
+	Referencia    string    `json:"referencia"`
+	Autor         string    `json:"autor"`
+	Em            time.Time `json:"em"`
+	RegistradaEm  time.Time `json:"registrada_em"`
 }
 
 // DadosEvidenciaRegistrar registra uma observação sobre um critério.
@@ -253,6 +260,9 @@ func escopoComparavel(o Entrega, c Criterio, obs Observacao) (bool, string) {
 	if obs.Head != "" && obs.Head != o.Head {
 		return false, fmt.Sprintf("a prova é do HEAD %s e a entrega está no HEAD %s", obs.Head, o.Head)
 	}
+	if obs.Head == "" && obs.HeadDaEntrega != "" && obs.HeadDaEntrega != o.Head {
+		return false, fmt.Sprintf("a prova não informa o HEAD e foi registrada quando a entrega estava no HEAD %s; agora está no HEAD %s", obs.HeadDaEntrega, o.Head)
+	}
 	switch c.Escopo {
 	case EscopoHead:
 		if obs.Head == "" {
@@ -278,11 +288,32 @@ func falhaPosterior(e Estado, o Entrega, c Criterio, prova Observacao) (Observac
 		if obs.Entrega != o.ID || obs.ID == prova.ID || obs.Resultado != ResultadoFalha || outro.Fato != c.Fato || obs.Em.Before(prova.Em) {
 			continue
 		}
-		if ok, _ := escopoComparavel(o, c, obs); ok {
+		if falhaComparavel(o, c, obs) {
 			return obs, true
 		}
 	}
 	return Observacao{}, false
+}
+
+// falhaComparavel diz se uma falha observada vale contra o critério. Falha é
+// conservadora: sem HEAD informado conta contra o HEAD que a entrega tinha ao
+// registrá-la, em vez de ser ignorada por falta de HEAD. Falha de outro HEAD
+// não derruba a prova do HEAD atual.
+func falhaComparavel(o Entrega, c Criterio, obs Observacao) bool {
+	head := obs.Head
+	if head == "" {
+		head = obs.HeadDaEntrega
+	}
+	if head != "" && head != o.Head {
+		return false
+	}
+	switch c.Escopo {
+	case EscopoAmbiente:
+		return obs.Ambiente == c.Ambiente
+	case EscopoEmpresa:
+		return obs.Empresa == c.Empresa
+	}
+	return true
 }
 
 // provaServe diz se a observação sustenta o critério agora, e a causa se não.
@@ -364,6 +395,9 @@ func entregaSalvar(e *Estado, c Comando) (any, error) {
 	case len(o.Pareceres) > 0 || len(o.Gates) > 0 || len(o.Marcos) > 0:
 		return nil, invalido("entrega %s: pareceres, gates e marcos entram pelos comandos próprios", o.ID)
 	}
+	if o.Implementacao != atual.Implementacao && len(atual.Pareceres) > 0 {
+		return nil, invalido("entrega %s já tem parecer: a ação de implementação não muda", o.ID)
+	}
 	if o.Head != atual.Head {
 		for _, gate := range atual.Gates {
 			if gate.Decisao == GateAprovado {
@@ -427,7 +461,7 @@ func evidenciaRegistrar(e *Estado, c Comando) (any, error) {
 		return nil, err
 	}
 	e.Observacoes[d.ID] = Observacao{ID: d.ID, Entrega: d.Entrega, Criterio: d.Criterio, Resultado: d.Resultado, Rank: d.Rank,
-		Head: d.Head, Ambiente: d.Ambiente, Empresa: d.Empresa, Referencia: d.Referencia, Autor: d.Autor, Em: d.Em, RegistradaEm: d.Agora}
+		Head: d.Head, Ambiente: d.Ambiente, Empresa: d.Empresa, HeadDaEntrega: o.Head, Referencia: d.Referencia, Autor: d.Autor, Em: d.Em, RegistradaEm: d.Agora}
 	return ResultadoSalvar{Tipo: "evidencia", ID: d.ID, Revisao: 1}, nil
 }
 
@@ -520,6 +554,10 @@ func revisaoRegistrar(e *Estado, c Comando) (any, error) {
 		return nil, invalido("revisão %s está %s; o parecer só entra depois de concluída", a.ID, a.Estado)
 	case e.Acoes[a.Revisa.Entrega].Objetivo != o.ID:
 		return nil, invalido("revisão %s mira a ação %s, que não é da entrega %s", a.ID, a.Revisa.Entrega, o.ID)
+	case o.Implementacao == "":
+		return nil, invalido("entrega %s não declara qual ação a implementa; o parecer não vale para a entrega inteira", o.ID)
+	case a.Revisa.Entrega != o.Implementacao:
+		return nil, invalido("revisão %s mira a ação %s, mas a implementação da entrega %s é %s", a.ID, a.Revisa.Entrega, o.ID, o.Implementacao)
 	}
 	feita, temFeita := e.Entregas[a.ID]
 	implementada, temImpl := e.Entregas[a.Revisa.Entrega]
