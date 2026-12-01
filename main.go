@@ -43,6 +43,9 @@ func main() {
 	paleta := flag.Bool("paleta", false, "abre a paleta de comandos (só com --uma-vez)")
 	missao := flag.String("missao", "", "foca a missão pelo slug (só com --uma-vez)")
 	pipe := flag.Int("pipe", 0, "abre o detalhe da sidequest N (só com --uma-vez)")
+	ecoBanco := flag.String("ecossistema", "", "modo ecossistema: lê a projeção deste banco SQLite (só leitura; não cria nada) no lugar do trabalho da fila antiga")
+	demoEco := flag.Bool("demo-ecossistema", false, "demonstração do modo ecossistema, com dados sintéticos e sem coleta real")
+	itemEco := flag.String("item", "", "abre o detalhe do item da projeção do ecossistema, ex. caso:... (só com --uma-vez)")
 	acharRaiz := flag.Bool("achar-raiz", false, "procura a raiz do workspace na home, salva em configurações (FANTASMAS_RAIZ) e sai; o setup.sh usa")
 	flag.Parse()
 	if *acharRaiz {
@@ -62,6 +65,10 @@ func main() {
 		fmt.Fprintln(os.Stderr, "fantasmas: --intervalo deve ser positivo")
 		os.Exit(2)
 	}
+	if *ecoBanco != "" && (*demoEco || *demo || *demoVerde) {
+		fmt.Fprintln(os.Stderr, "fantasmas: --ecossistema não combina com as demonstrações")
+		os.Exit(2)
+	}
 	if err := validarGaveta(*gaveta); err != nil {
 		fmt.Fprintln(os.Stderr, "fantasmas:", err)
 		os.Exit(2)
@@ -77,7 +84,13 @@ func main() {
 	var mu sync.Mutex
 	var recursos dados.Recursos
 	coleta := func(ctx context.Context) dados.Estado {
-		e := coletor.Coletar(ctx)
+		var e dados.Estado
+		if *ecoBanco != "" {
+			// modo ecossistema: só o ambiente; a fila antiga não é lida nem executada
+			e = coletor.ColetarAmbiente(ctx, *ecoBanco)
+		} else {
+			e = coletor.Coletar(ctx)
+		}
 		mu.Lock()
 		recursos = e.Recursos
 		mu.Unlock()
@@ -143,7 +156,11 @@ func main() {
 	if err := ui.UsarTema(os.Getenv(config.ChaveTema)); err != nil {
 		aviso = err.Error()
 	}
-	m := ui.Novo(coletaDemo(*demo, *demoVerde, coleta), acoes, *intervalo)
+	fonte := coletaDemo(*demo, *demoVerde, coleta)
+	if *demoEco {
+		fonte = func(context.Context) dados.Estado { return ui.EstadoDemoEcossistema(time.Now()) }
+	}
+	m := ui.Novo(fonte, acoes, *intervalo)
 	if aviso != "" {
 		m = m.ComStatus(aviso)
 	}
@@ -171,12 +188,15 @@ func main() {
 		if g := gavetaInicial(*gaveta, os.Getenv); g != "" {
 			m = m.ComGaveta(g)
 		}
-		m = m.ComEstado(coletaDemo(*demo, *demoVerde, coleta)(context.Background()))
+		m = m.ComEstado(fonte(context.Background()))
 		if *pipe != 0 {
 			m = m.ComPipe(*pipe)
 		}
 		if *missao != "" {
 			m = m.ComMissao(*missao)
+		}
+		if *itemEco != "" {
+			m = m.ComItemEco(*itemEco)
 		}
 		if *botoes || *paleta {
 			m = m.ComBotoes()

@@ -1,6 +1,6 @@
 # Ecossistema dos fantasmas
 
-**Estado:** implementação do MVP autorizada pelo mantenedor em 30/11/2026, em andamento nesta frente independente da prévia experimental. Go e o conjunto de práticas dos bots foram escolhidos, preservando gengar, haunter e fantasminha. O [plano executivo](MVP.md) delimita as fatias, testes e capacidades locais; autorização de implementação não autoriza instalação, migração, merge ou ativação de rotinas.
+**Estado:** MVP implementado em 30/11 e 01/12/2026 nesta frente independente da prévia experimental (núcleo, execução protegida, casos e gates, CLI, painel local e gengar em modo opt-in), em revisão. Go e o conjunto de práticas dos bots foram escolhidos, preservando gengar, haunter e fantasminha. O [plano executivo](MVP.md) delimita as fatias, testes e capacidades locais; autorização de implementação não autoriza instalação, migração, merge ou ativação de rotinas.
 
 ## Intenção
 

@@ -134,6 +134,15 @@ printf '%s\n' '{"id":"politica-exemplo-1","autor":"pessoa-exemplo","revisao":1,"
 - **Limite atual:** o Herdr não expõe perfil aplicado e não há verificador concreto instalado por esta entrega. Sem ele, a conferência/despacho ficam bloqueados. A CLI não aceita JSON que finja selo aplicado e não ecoa o declarado como prova. Testes do ciclo usam adapter falso explícito; não são prova de agente real rodando.
 - Uma execução incerta permanece em reconciliação; o comando de domínio `efeito.reconciliar` permite registrar prova manual de encerramento definitivo, e isso é decisão de pessoa: exige `--ateste-humano` igual ao autor e a `dados.humano` (um bot não libera a própria ação presa). Ausência de aba ou lease vencido não são prova suficiente. Veja os campos e limites em [EXECUCAO.md](docs/ecossistema/EXECUCAO.md).
 
+### Ver no gengar (opt-in)
+
+```bash
+gengar --demo-ecossistema                     # dados sintéticos, nada é coletado
+gengar --ecossistema ./dados-privados/estado.db   # lê a projeção do banco, só leitura
+```
+
+Nas gavetas `1 agora` e `2 missões`, o gengar mostra a mesma projeção do painel (`enter` abre o detalhe, `esc` volta). A coleta lê só PRs, serviços, worktrees e máquina: **não lê nem executa a fila antiga**, e banco ausente aparece como fonte ausente. O gengar continua sendo só leitor; para mudar algo, use o comando `ecossistema`.
+
 Contratos de tickets, casos, entregas, gates, propostas e lições: [DOMINIO.md](docs/ecossistema/DOMINIO.md). Rotinas continuam desabilitadas; merge e produção não são ações deste comando.
 
 ## Contribuir

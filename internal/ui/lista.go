@@ -26,6 +26,8 @@ type alvo struct {
 	alterna, comando string
 	// dica troca o atalho padrão mostrado na linha selecionada (ver dicaItem)
 	dica string
+	// eco é a chave de um item da projeção do ecossistema (abre o detalhe).
+	eco string
 }
 
 // linha do corpo; item é o índice do alvo dono da linha, ou -1.

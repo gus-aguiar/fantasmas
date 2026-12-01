@@ -11,7 +11,7 @@ Guia para agentes que trabalham neste repositório.
 
 O binário se chama `fantasmas`, e o comando instalado no PATH se chama `gengar`.
 
-O app **não tem dados próprios**. A cada coleta (padrão: 30 s) ele roda ferramentas externas e lê arquivos do workspace (veja "De onde vêm os dados"). Se uma fonte falta, a gaveta correspondente fica vazia e a gaveta `agora` lista o que falta, em "falta nesta máquina" (`dados.FaltaDe`).
+O app **não tem dados próprios** (o runtime opcional do ecossistema, o comando `ecossistema` em `cmd/ecossistema`, é separado: a TUI só **lê** a projeção dele, no modo opt-in `--ecossistema <banco>` ou `--demo-ecossistema`, sem criar banco nem disparar nada; nesse modo a coleta usa `dados.Coletor.ColetarAmbiente`, que não toca a fila antiga). A cada coleta (padrão: 30 s) ele roda ferramentas externas e lê arquivos do workspace (veja "De onde vêm os dados"). Se uma fonte falta, a gaveta correspondente fica vazia e a gaveta `agora` lista o que falta, em "falta nesta máquina" (`dados.FaltaDe`).
 
 ## Setup
 

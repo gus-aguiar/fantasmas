@@ -131,6 +131,10 @@ type Model struct {
 
 	ajuste *editaAjuste
 
+	// ecoItem é a chave do item aberto no detalhe do modo ecossistema ("" = nenhum).
+	ecoItem string
+	ecoRol  int
+
 	// missao é o slug da missão em foco ("" = todas).
 	missao string
 
@@ -378,6 +382,7 @@ func (m Model) mover(d int) Model {
 func (m Model) irGaveta(i int) Model {
 	n := len(Gavetas)
 	m.gaveta, m.sel = ((i%n)+n)%n, 0
+	m.ecoItem, m.ecoRol = "", 0
 	return m
 }
 
@@ -428,6 +433,9 @@ func (m Model) enter() Model {
 		} else {
 			m.missao = a.missao
 		}
+		return m
+	case a.eco != "":
+		m.ecoItem, m.ecoRol = a.eco, 0
 		return m
 	case a.pipe != 0:
 		return m.abrirPipe(a.pipe)
@@ -722,6 +730,9 @@ func (m Model) atualizar(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.botoes {
 			return m.teclaBotoes(msg)
 		}
+		if m.ecoItem != "" {
+			return m.teclaEco(msg)
+		}
 		if m.aberto != nil {
 			return m.teclaDetalhe(msg)
 		}
@@ -773,6 +784,10 @@ func (m Model) mouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		d := 1
 		if msg.Button == tea.MouseButtonWheelUp {
 			d = -1
+		}
+		if m.ecoItem != "" {
+			m.ecoRol = max(0, m.ecoRol+3*d)
+			return m, nil
 		}
 		if m.aberto != nil {
 			m.armado = 0
@@ -845,6 +860,13 @@ func (m Model) tecla(k string) (tea.Model, tea.Cmd) {
 	armadoArq, armadoRet, armadoAtu := m.armadoArq, m.armadoRet, m.armadoAtu
 	armadoGengar, armadoCmd := m.armadoGengar, m.armadoCmd
 	m.armadoArq, m.armadoRet, m.armadoAtu, m.armadoGengar, m.armadoCmd = "", "", false, false, ""
+	if ecoAtivo(m.estado) {
+		// no modo ecossistema a TUI só lê: nada de lançar sidequest, abrir missão, editar pipeline ou vetar da fila antiga
+		switch k {
+		case "n", "N", "e", "m", "v":
+			return m, nil
+		}
+	}
 	switch k {
 	case "U":
 		m.armadoAtu = armadoAtu
@@ -945,9 +967,17 @@ func (m Model) montarCorpo(largura, altura int) *corpo {
 	c.desc = Gavetas[m.gaveta].Descricao
 	switch Gavetas[m.gaveta].ID {
 	case "missoes":
-		gavetaMissoes(c, m.estado, m.missao)
+		if ecoAtivo(m.estado) {
+			gavetaEcoMissoes(c, m.estado)
+		} else {
+			gavetaMissoes(c, m.estado, m.missao)
+		}
 	case "agora":
-		gavetaAgora(c, e, altura)
+		if ecoAtivo(m.estado) {
+			gavetaEcoAgora(c, m.estado)
+		} else {
+			gavetaAgora(c, e, altura)
+		}
 	case "prs":
 		gavetaPRs(c, e)
 	case "maquina":
@@ -1146,6 +1176,8 @@ func (m Model) montar(largura, altura int) tela {
 		switch {
 		case m.ajuda:
 			corpo = m.ajudaLinhas(largura)
+		case m.ecoItem != "":
+			corpo = m.ecoDetalheLinhas(largura, h)
 		case m.aberto != nil:
 			corpo, q.dono = m.detalheLinhas(largura, h)
 		case m.form != nil:

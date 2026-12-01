@@ -334,3 +334,45 @@ func TestColetaDemo(t *testing.T) {
 		}
 	}
 }
+
+// TestUmaVezEcossistemaDemo roda o binário de verdade: a demo do ecossistema não
+// escreve nada na raiz nem no cache, mostra a projeção, e --ecossistema não
+// combina com as demonstrações.
+func TestUmaVezEcossistemaDemo(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "fantasmas-teste")
+	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	raiz, cache, ajustes := t.TempDir(), t.TempDir(), filepath.Join(t.TempDir(), "ajustes.json")
+	antesRaiz, antesCache := instantaneo(t, raiz), instantaneo(t, cache)
+	env := append(os.Environ(), "FANTASMAS_CACHE_DIR="+cache, "FANTASMAS_AJUSTES="+ajustes)
+
+	cmd := exec.Command(bin, "--uma-vez", "--demo-ecossistema", "--raiz", raiz, "--largura", "120", "--altura", "40")
+	cmd.Env = env
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("--demo-ecossistema: %v\n%s", err, out)
+	}
+	for _, quer := range []string{"COMO ESTAMOS", "PRECISAM DE VOCÊ", "Confirmar a prioridade do caso", "Fila elegível"} {
+		if !strings.Contains(strings.ToUpper(string(out)), strings.ToUpper(quer)) {
+			t.Errorf("quadro sem %q:\n%s", quer, out)
+		}
+	}
+	if got := instantaneo(t, raiz); !reflect.DeepEqual(antesRaiz, got) {
+		t.Errorf("a demo escreveu na raiz: %v", got)
+	}
+	if got := instantaneo(t, cache); !reflect.DeepEqual(antesCache, got) {
+		t.Errorf("a demo escreveu no cache: %v", got)
+	}
+
+	cmd = exec.Command(bin, "--uma-vez", "--demo-ecossistema", "--ecossistema", filepath.Join(raiz, "eco.db"), "--raiz", raiz)
+	cmd.Env = env
+	out, err = cmd.CombinedOutput()
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) || ee.ExitCode() != 2 || !strings.Contains(string(out), "não combina") {
+		t.Errorf("--ecossistema com demo deveria sair com 2: err=%v saída=%s", err, out)
+	}
+	if got := instantaneo(t, raiz); !reflect.DeepEqual(antesRaiz, got) {
+		t.Errorf("a recusa criou algo na raiz: %v", got)
+	}
+}

@@ -77,6 +77,9 @@ const AlturaSemMascote = 30
 
 // trabalhando conta os fantasminhas trabalhando agora.
 func trabalhando(e dados.Estado) int {
+	if ecoAtivo(e) {
+		return len(e.Eco.Projecao.Andamento)
+	}
 	n := 0
 	if len(e.Linhas) > 0 {
 		for _, l := range e.Linhas {
@@ -96,6 +99,13 @@ func trabalhando(e dados.Estado) int {
 
 // resumoTopo é "N precisa de você · N trabalhando" (contador zerado não aparece) e o alerta da máquina, se houver.
 func resumoTopo(e dados.Estado) (string, string) {
+	if ecoAtivo(e) {
+		alerta := ""
+		if as := alertasMaquina(e); len(as) > 0 {
+			alerta = "⚠ " + strings.Join(as, " · ")
+		}
+		return resumoTopoEco(e.Eco.Projecao), alerta
+	}
 	suas, trav := 0, 0
 	for _, i := range dados.MontarFeed(e) {
 		switch i.Tipo {

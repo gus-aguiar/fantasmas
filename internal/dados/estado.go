@@ -56,4 +56,6 @@ type Estado struct {
 	Coordenadores  map[string]LinhaViva
 	// Faxina é a última rodada da faxina de memória que agiu; nil sem .tmp/faxina-ultima.json.
 	Faxina *Faxina
+	// Eco é a projeção do modo ecossistema; nil no modo antigo.
+	Eco *Ecossistema
 }

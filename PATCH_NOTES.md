@@ -3,6 +3,16 @@
 O que mudou no `gengar` (TUI fantasmas) e no fluxo de missões e sidequests do workspace. A versão mais nova fica no topo.
 Cada entrada diz o que muda para quem usa; os detalhes técnicos ficam no histórico do git.
 
+## 2026-12-01 · Ecossistema: o gengar lê a projeção
+
+**Novo**
+- **Modo ecossistema no gengar, opt-in**: `gengar --ecossistema <banco>` mostra, nas gavetas `1 agora` e `2 missões`, a mesma projeção do painel web: resumo com data, estado de cada fonte, o que precisa de você, andamento, espera, fila, triagem e resultados; em missões, casos, entregas, tickets, bots, sinais e rotinas. Cada item diz quem age e qual é o próximo passo; `enter` abre o detalhe (causa, ligações, critérios e provas) e `esc` volta. Banco ausente, antigo ou ilegível aparece como fonte ausente, nunca como “nada pedindo você”.
+- **`gengar --demo-ecossistema`** mostra o modo com dados inteiramente sintéticos, sem coletar nada real; `--item <chave>` abre um detalhe no quadro único.
+
+**Muda**
+- No modo ecossistema, PRs, máquina, configurações e a paleta `ctrl+p` seguem iguais. A coleta lê só o ambiente (PRs, serviços, worktrees, máquina) e **não lê nem executa a fila antiga** (delegate, ddb, mural, transcripts). As teclas `n`, `N`, `e`, `m` e `v` ficam sem efeito nesse modo. Sem a flag, nada muda.
+- A leitura do banco é só leitura: não cria arquivo, não abre para escrita e não dispara agente, modelo nem comunicação.
+
 ## 2026-11-30 · Ecossistema: CLI e painel local
 
 **Novo**

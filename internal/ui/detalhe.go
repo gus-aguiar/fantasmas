@@ -92,6 +92,7 @@ func (m Model) abrirDetalhe(chave, tipo string) Model {
 
 func (m Model) fecharDetalhe() Model {
 	m.aberto, m.rascunho, m.rolagem, m.opcao, m.diagrama, m.armado, m.focoTexto = nil, nil, 0, 0, false, 0, false
+	m.ecoItem, m.ecoRol = "", 0
 	return m
 }
 
